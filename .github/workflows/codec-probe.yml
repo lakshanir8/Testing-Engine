@@ -31,14 +31,14 @@ jobs:
             curl.exe -sSL -o "$dl\codec.zip" $u
             if ((Test-Path "$dl\codec.zip") -and (Get-Item "$dl\codec.zip").Length -gt 1000) { $zipOk = $true; break }
           }
-          if ($zipOk) { "codec zip OK, bytes: " + (Get-Item "$dl\codec.zip").Length } else { "codec zip NOT FOUND at relayed path (404) - continuing with installer only" }
+          if ($zipOk) { "codec zip OK, bytes: " + (Get-Item "$dl\codec.zip").Length } else { Remove-Item -Force "$dl\codec.zip" -ErrorAction SilentlyContinue; "codec zip NOT FOUND at relayed path (404) - continuing with installer only" }
 
       - name: Inspect codec zip (names, sizes, tool versions)
         if: ${{ always() }}
         shell: pwsh
         run: |
           $z = "$env:RUNNER_TEMP\dl\codec.zip"
-          if (-not (Test-Path $z)) { "no zip, skipped"; exit 0 }
+          if (-not (Test-Path $z) -or (Get-Item $z).Length -lt 1000) { "no zip, skipped"; exit 0 }
           $x = "$env:RUNNER_TEMP\zipx"; Expand-Archive -Force $z $x
           Get-ChildItem -Recurse $x | Select-Object @{n='rel';e={$_.FullName.Replace($x,'')}}, Length | Format-Table -AutoSize | Out-String -Width 200
           Get-ChildItem -Recurse $x -Include *.exe | ForEach-Object {
