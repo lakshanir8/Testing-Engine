@@ -37,7 +37,8 @@ jobs:
           Get-Service | Select-Object Name, DisplayName, Status, StartType, BinaryPathName | Export-Csv "$b\svc-before.csv" -NoTypeInformation
           Get-ScheduledTask | Select-Object TaskName, TaskPath, State | Export-Csv "$b\task-before.csv" -NoTypeInformation
           $runKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')
-          foreach ($k in $runKeys) { if (Test-Path $k) { (Get-ItemProperty $k).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$k :: $($_.Name) = $($_.Value)" } } } | Out-File "$b\run-before.txt"
+          $rk = foreach ($k in $runKeys) { if (Test-Path $k) { (Get-ItemProperty $k).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$k :: $($_.Name) = $($_.Value)" } } }
+          $rk | Out-File "$b\run-before.txt"
           Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress, LocalPort, OwningProcess, @{n='Proc';e={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name}} | Sort-Object LocalPort | Export-Csv "$b\ports-before.csv" -NoTypeInformation
           Get-Process | Select-Object Name, Id, Path | Export-Csv "$b\proc-before.csv" -NoTypeInformation
           "baseline saved"
@@ -71,7 +72,8 @@ jobs:
           Get-Service | Select-Object Name, DisplayName, Status, StartType, BinaryPathName | Export-Csv "$b\svc-after.csv" -NoTypeInformation
           Get-ScheduledTask | Select-Object TaskName, TaskPath, State | Export-Csv "$b\task-after.csv" -NoTypeInformation
           $runKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')
-          foreach ($k in $runKeys) { if (Test-Path $k) { (Get-ItemProperty $k).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$k :: $($_.Name) = $($_.Value)" } } } | Out-File "$b\run-after.txt"
+          $rk = foreach ($k in $runKeys) { if (Test-Path $k) { (Get-ItemProperty $k).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$k :: $($_.Name) = $($_.Value)" } } }
+          $rk | Out-File "$b\run-after.txt"
           Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress, LocalPort, OwningProcess, @{n='Proc';e={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name}} | Sort-Object LocalPort | Export-Csv "$b\ports-after.csv" -NoTypeInformation
           Get-Process | Select-Object Name, Id, Path | Export-Csv "$b\proc-after.csv" -NoTypeInformation
           "== SERVICES added or changed:"
