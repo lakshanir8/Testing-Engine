@@ -48,6 +48,26 @@ function Get-ChildCtl($hwnd) {
   [void][WinEnum]::EnumChildWindows($hwnd, $cb, [IntPtr]::Zero)
   $list
 }
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+function Invoke-UiButton($hwnd, [string[]]$names) {
+  try {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    if (-not $root) { return '' }
+    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $btns = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    foreach ($n in $names) {
+      foreach ($b in $btns) {
+        $bn = ($b.Current.Name -replace '&','').Trim()
+        if ($bn -eq $n -or $bn -eq "$n >" -or $bn -eq "$n...") {
+          $ip = $null
+          if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); return $bn }
+        }
+      }
+    }
+  } catch { return ('uia-error: ' + $_.Exception.Message) }
+  return ''
+}
 $script:shotN = 0
 function Take-Shot($name) {
   try {
@@ -104,18 +124,24 @@ $script:quickTimeEulaYes = $false
           break watchloop
         }
       }
-      if ((-not $answered) -and $hasBtn -and $w.Class -match '#32770') {
+      # A cancel-confirmation means a stray key hit Cancel; keep installing.
+      if ((-not $answered) -and $allText -match 'Are you sure you want to cancel') {
+        $r = Invoke-UiButton $w.Handle @('No')
+        "   -> cancel-confirmation dialog; clicked '$r' to keep installing"
+        $answered = $true
+      }
+      # Progress pages have Next/Cancel buttons too: never click those, or the install cancels itself.
+      $isProgress = ($allText -match 'Please wait while|Installing QuickTime|Uninstalling QuickTime|Writing system registry values|Preparing to install')
+      if ($isProgress -and (-not $answered)) { "   (progress page - no buttons clicked)" }
+      if ((-not $answered) -and (-not $isProgress) -and $AllowQuickTimeEula -and $w.Title -match 'QuickTime' -and $hasBtn) {
+        $r = Invoke-UiButton $w.Handle @('No Thanks','Finish','Install','Next','Continue','OK')
+        if ($r) { "   -> QuickTime installer dialog advanced by clicking '$r'"; $answered = $true }
+        else { "   -> QuickTime dialog: no allowed button found; leaving it alone" }
+      }
+      if ((-not $answered) -and (-not $isProgress) -and $hasBtn -and $w.Class -match '#32770') {
         "   -> dialog with buttons; answering with default (ENTER)"
         try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
         $answered = $true
-      }
-      if ((-not $answered) -and $AllowQuickTimeEula -and $w.Title -match 'QuickTime' -and $w.Class -match 'MsiDialog' -and $hasBtn) {
-        if ($allText -match '&Next|&Install|&Finish|OK|&Yes|&Typical') {
-          "   -> QuickTime MSI dialog with an advance button; answering with ENTER"
-          try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
-        } else {
-          "   -> QuickTime MSI dialog without an advance button (progress/Cancel only); leaving it alone"
-        }
       }
     }
   }

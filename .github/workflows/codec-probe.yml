@@ -1,8 +1,10 @@
 name: codec-probe
-# Run 10 (approved, user TG 87592839 "Yes dude yes for all" + TG 87603860 "Yes for all options with
-# screen records"): install 9.3.0 fully to X: with 1fps screen recording, answer Yes ONLY to the Apple
-# QuickTime 7 License Agreement; any Monarch/SmartCut licence, activation or dongle prompt still stops
-# the run. Then 9.5.0 update over it, wiring diffs, phone-home host scan, video artifact.
+# Run 11 (same approved scope as run 10, user TG 87592839 + TG 87603860): retry after two automation
+# bugs in run 10 - the watcher would not dismiss QuickTime's "Go Pro" upsell pane (so the Inno run entry
+# never returned) and the video step failed because the runner has no ffmpeg. Install 9.3.0 fully to X:
+# with 1fps screen recording, answer Yes ONLY to the Apple QuickTime 7 License Agreement; any
+# Monarch/SmartCut licence, activation or dongle prompt still stops the run. Then 9.5.0 update over it,
+# wiring diffs, phone-home host scan, video artifact.
 # Observe only. Downloads deleted. No commits.
 on:
   push:
@@ -231,7 +233,9 @@ jobs:
       - name: Stop recording and assemble video
         if: ${{ always() }}
         shell: pwsh
+        continue-on-error: true
         run: |
+          $ErrorActionPreference = 'Continue'
           $rec = "$env:RUNNER_TEMP\rec"
           New-Item -ItemType File -Force "$rec\stop.flag" | Out-Null
           $pidFile = "$rec\recorder.pid"
@@ -240,17 +244,32 @@ jobs:
             $rp = Get-Process -Id $rpid -ErrorAction SilentlyContinue
             if ($rp) { Wait-Process -Id $rpid -Timeout 15 -ErrorAction SilentlyContinue; if (-not $rp.HasExited) { Stop-Process -Id $rpid -Force } }
           }
-          "frames captured: " + (Get-ChildItem "$env:RUNNER_TEMP\frames" -Filter f*.png -ErrorAction SilentlyContinue).Count
-          ffmpeg -version | Select-Object -First 1
-          ffmpeg -framerate 2 -i "$env:RUNNER_TEMP\frames\f%05d.png" -vf "scale=1024:-2" -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p "$rec\install-update.mp4" 2>&1 | Select-Object -Last 5
-          if (Test-Path "$rec\install-update.mp4") { "video bytes: " + (Get-Item "$rec\install-update.mp4").Length }
+          $frames = @(Get-ChildItem "$env:RUNNER_TEMP\frames" -Filter f*.png -ErrorAction SilentlyContinue)
+          "frames captured: " + $frames.Count
+          $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if (-not $ff) {
+            "ffmpeg not on PATH; installing via choco"
+            choco install ffmpeg -y --no-progress 2>&1 | Select-Object -Last 3
+            $env:PATH = "C:\ProgramData\chocolatey\bin;" + $env:PATH
+            $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          }
+          if ($ff -and $frames.Count -gt 0) {
+            & ffmpeg -y -framerate 2 -i "$env:RUNNER_TEMP\frames\f%05d.png" -vf "scale=1024:-2" -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p "$rec\install-update.mp4" 2>&1 | Select-Object -Last 4
+            if (Test-Path "$rec\install-update.mp4") { "video bytes: " + (Get-Item "$rec\install-update.mp4").Length }
+          } else {
+            "ffmpeg unavailable or no frames; keeping every 5th frame as fallback"
+            New-Item -ItemType Directory -Force "$rec\frames-sample" | Out-Null
+            foreach ($f in $frames) { if (([int]($f.BaseName.Substring(1)) % 5) -eq 0) { Copy-Item $f.FullName "$rec\frames-sample\" } }
+            "sample frames: " + (Get-ChildItem "$rec\frames-sample" -ErrorAction SilentlyContinue).Count
+          }
+          "recording step done"
 
       - name: Upload screen recording
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: screen-recording
-          path: ${{ runner.temp }}\rec\install-update.mp4
+          path: ${{ runner.temp }}\rec
           if-no-files-found: ignore
           retention-days: 1
 
