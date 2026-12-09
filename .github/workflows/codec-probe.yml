@@ -16,6 +16,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
+      - name: Checkout (for probe/watch-install.ps1)
+        uses: actions/checkout@v4
+        with:
+          ref: v1.0-test
+
       - name: Download both installers (temp only)
         shell: pwsh
         run: |
@@ -40,88 +45,7 @@ jobs:
       - name: Install 9.3.0 with window watch + default-answer
         shell: pwsh
         run: |
-          $shots = "$env:RUNNER_TEMP\shots"; New-Item -ItemType Directory -Force $shots | Out-Null
-          $sig = @'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public class WinEnum {
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
-  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWnd, EnumWindowsProc cb, IntPtr lp);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lp);
-}
-'@
-          Add-Type -TypeDefinition $sig
-          Add-Type -AssemblyName System.Drawing
-          Add-Type -AssemblyName System.Windows.Forms
-          function Get-TopWindows {
-            $list = New-Object System.Collections.ArrayList
-            $cb = [WinEnum+EnumWindowsProc]{ param($h, $lp)
-              if ([WinEnum]::IsWindowVisible($h)) {
-                $sb = New-Object System.Text.StringBuilder 512; [void][WinEnum]::GetWindowText($h, $sb, 512)
-                $cb2 = New-Object System.Text.StringBuilder 256; [void][WinEnum]::GetClassName($h, $cb2, 256)
-                [void]$list.Add([pscustomobject]@{ Handle = $h; Title = $sb.ToString(); Class = $cb2.ToString() })
-              }
-              return $true }
-            [void][WinEnum]::EnumWindows($cb, [IntPtr]::Zero)
-            $list
-          }
-          function Get-ChildCtl($hwnd) {
-            $list = New-Object System.Collections.ArrayList
-            $cb = [WinEnum+EnumWindowsProc]{ param($h, $lp)
-              $sb = New-Object System.Text.StringBuilder 512; [void][WinEnum]::GetWindowText($h, $sb, 512)
-              $cb2 = New-Object System.Text.StringBuilder 256; [void][WinEnum]::GetClassName($h, $cb2, 256)
-              [void]$list.Add($cb2.ToString() + " :: " + $sb.ToString())
-              return $true }
-            [void][WinEnum]::EnumChildWindows($hwnd, $cb, [IntPtr]::Zero)
-            $list
-          }
-          function Take-Shot($name) {
-            try {
-              $bnd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-              $bmp = New-Object System.Drawing.Bitmap $bnd.Width, $bnd.Height
-              $g = [System.Drawing.Graphics]::FromImage($bmp)
-              $g.CopyFromScreen($bnd.Location, [System.Drawing.Point]::Empty, $bnd.Size)
-              $safe = ($name -replace '[^\w\-]', '_'); if ($safe.Length -gt 60) { $safe = $safe.Substring(0,60) }
-              $path = "$env:RUNNER_TEMP\shots\shot_$($script:shotN)_$safe.png"
-              $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-              $g.Dispose(); $bmp.Dispose()
-              "screenshot saved: $path"
-            } catch { "screenshot failed: " + $_.Exception.Message }
-          }
-          $log = "$env:RUNNER_TEMP\install-93.log"
-          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $log + '"'
-          $proc = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup-93.exe" -ArgumentList $args -PassThru
-          $script:shotN = 0
-          $seen = @{}
-          $elapsed = 0
-          while (-not $proc.HasExited -and $elapsed -lt 720) {
-            Start-Sleep -Seconds 12; $elapsed += 12
-            foreach ($w in (Get-TopWindows)) {
-              if ($w.Title -eq '' -or $w.Title -eq 'Program Manager') { continue }
-              $key = $w.Handle.ToInt64()
-              if (-not $seen.ContainsKey($key)) {
-                $seen[$key] = $true
-                $script:shotN++
-                "== NEW WINDOW: title='$($w.Title)' class='$($w.Class)'"
-                $ctls = Get-ChildCtl $w.Handle
-                $hasBtn = $false
-                foreach ($c in $ctls) { "   ctl: $c"; if ($c -match '^Button') { $hasBtn = $true } }
-                if ($w.Class -match '#32770' -or $w.Title -match 'Setup|Install|Error|SmartCut') { Take-Shot $w.Title }
-                if ($hasBtn -and $w.Class -match '#32770') {
-                  "   -> dialog with buttons; answering with default (ENTER)"
-                  try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
-                }
-              }
-            }
-          }
-          "installer exited: " + (-not $proc.HasExited -eq $false) + " after ~$elapsed s; exit: " + $(if ($proc.HasExited) { $proc.ExitCode } else { 'KILLED'; $proc.Kill(); 'killed' })
-          if (Test-Path $log) { "== install.log tail:"; Get-Content $log -Tail 20 }
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -CapSeconds 720
           "== install dirs after 9.3.0:"
           Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
           Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { "UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName + " | " + (Get-ItemProperty $_.PSPath).InstallLocation }
@@ -132,51 +56,15 @@ public class WinEnum {
           $root = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
           if (-not $root) { "no install dir, skipped"; exit 0 }
           "install root: $root"
-          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length + "|" + $_.LastWriteTimeUtc.Ticks } | Out-File "$env:RUNNER_TEMP\snap\tree-93.txt" -Encoding utf8
+          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length } | Out-File "$env:RUNNER_TEMP\snap\tree-93.txt" -Encoding utf8
           "tree lines: " + (Get-Content "$env:RUNNER_TEMP\snap\tree-93.txt").Count
 
       - name: Update with 9.5.0 (same watch + default-answer)
         shell: pwsh
         run: |
-          $sig = 'placeholder'
-          $log = "$env:RUNNER_TEMP\install-95.log"
-          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $log + '"'
-          $proc = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup-95.exe" -ArgumentList $args -PassThru
-          $elapsed = 0
-          $seenWins = @{}
-          Add-Type -AssemblyName System.Windows.Forms
-          $sig2 = @'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public class WinEnum2 {
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lp);
-}
-'@
-          Add-Type -TypeDefinition $sig2
-          while (-not $proc.HasExited -and $elapsed -lt 720) {
-            Start-Sleep -Seconds 12; $elapsed += 12
-            $cb = [WinEnum2+EnumWindowsProc]{ param($h, $lp)
-              if ([WinEnum2]::IsWindowVisible($h)) {
-                $sb = New-Object System.Text.StringBuilder 512; [void][WinEnum2]::GetWindowText($h, $sb, 512)
-                $t = $sb.ToString()
-                if ($t -and $t -ne 'Program Manager' -and -not $seenWins.ContainsKey($h.ToInt64())) {
-                  $seenWins[$h.ToInt64()] = $true
-                  "== NEW WINDOW: '$t'"
-                }
-              }
-              return $true }
-            [void][WinEnum2]::EnumWindows($cb, [IntPtr]::Zero)
-          }
-          if (-not $proc.HasExited) { "still running at 720s, killing"; $proc.Kill() }
-          "9.5.0 installer exit: " + $(if ($proc.HasExited) { $proc.ExitCode } else { 'killed' })
-          if (Test-Path $log) { "== install.log tail:"; Get-Content $log -Tail 20 }
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -CapSeconds 720
 
-      - name: Post-update snapshots + diffs
+      - name: Post-update snapshots + wiring diffs
         shell: pwsh
         run: |
           $b = "$env:RUNNER_TEMP\snap"
@@ -186,21 +74,21 @@ public class WinEnum2 {
           foreach ($k in $runKeys) { if (Test-Path $k) { (Get-ItemProperty $k).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$k :: $($_.Name) = $($_.Value)" } } } | Out-File "$b\run-after.txt"
           Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress, LocalPort, OwningProcess, @{n='Proc';e={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name}} | Sort-Object LocalPort | Export-Csv "$b\ports-after.csv" -NoTypeInformation
           Get-Process | Select-Object Name, Id, Path | Export-Csv "$b\proc-after.csv" -NoTypeInformation
-          "== SERVICES added/changed:"
+          "== SERVICES added or changed:"
           $sb = Import-Csv "$b\svc-before.csv"; $sa = Import-Csv "$b\svc-after.csv"
           Compare-Object $sb $sa -Property Name, Status, StartType | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200
           "== SmartCut/Monarch-related services:"
           $sa | Where-Object { $_.Name -match 'smart|monarch|zinnia' -or $_.DisplayName -match 'smart|monarch|zinnia' -or $_.BinaryPathName -match 'SmartCut|Monarch' } | Format-Table Name, Status, StartType, BinaryPathName -AutoSize | Out-String -Width 250
           "== SCHEDULED TASKS added:"
           $tb = Import-Csv "$b\task-before.csv"; $ta = Import-Csv "$b\task-after.csv"
-          Compare-Object $tb $ta -Property TaskName, TaskPath | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 200
+          Compare-Object $tb $ta -Property TaskName, TaskPath | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table TaskName, TaskPath -AutoSize | Out-String -Width 200
           "== RUN KEYS added:"
           $rb = Get-Content "$b\run-before.txt"; $ra = Get-Content "$b\run-after.txt"
           Compare-Object $rb $ra | Where-Object SideIndicator -eq '=>' | Select-Object -First 20 | ForEach-Object InputObject
           "== LISTENING PORTS added:"
           $pb = Import-Csv "$b\ports-before.csv"; $pa = Import-Csv "$b\ports-after.csv"
           Compare-Object $pb $pa -Property LocalPort, Proc | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 200
-          "== PROCESSES added (post-update, still running):"
+          "== PROCESSES added (still running at end):"
           $pb2 = Import-Csv "$b\proc-before.csv"; $pa2 = Import-Csv "$b\proc-after.csv"
           Compare-Object $pb2 $pa2 -Property Name | Where-Object SideIndicator -eq '=>' | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200
           "== SmartCut-related running processes:"
@@ -214,7 +102,7 @@ public class WinEnum2 {
           $root = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
           if (-not $root) { "no install dir after update, skipped"; exit 0 }
           "install root: $root"
-          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length + "|" + $_.LastWriteTimeUtc.Ticks } | Out-File "$b\tree-95.txt" -Encoding utf8
+          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length } | Out-File "$b\tree-95.txt" -Encoding utf8
           $t93 = Get-Content "$b\tree-93.txt"; $t95 = Get-Content "$b\tree-95.txt"
           "files 9.3.0: " + $t93.Count + " ; after update: " + $t95.Count
           $paths93 = $t93 | ForEach-Object { ($_ -split '\|')[0] }
@@ -225,7 +113,6 @@ public class WinEnum2 {
           "== REMOVED by update (count + first 40):"
           $removed = Compare-Object $paths93 $paths95 | Where-Object SideIndicator -eq '<=' | ForEach-Object InputObject
           $removed.Count; $removed | Select-Object -First 40
-          "== SIZE-CHANGED (first 40):"
           $h93 = @{}; $t93 | ForEach-Object { $p = $_ -split '\|'; $h93[$p[0]] = $p[1] }
           $h95 = @{}; $t95 | ForEach-Object { $p = $_ -split '\|'; $h95[$p[0]] = $p[1] }
           $changed = 0; $shown = 0
