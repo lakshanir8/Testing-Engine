@@ -1,7 +1,8 @@
 name: codec-probe
-# Run 9 (approved, user Telegram 87592839 "Yes dude yes for all" via Main 04:18): same as run 8 plus
-# ONE explicit allowance: answer Yes to the Apple QuickTime 7 License Agreement dialog so the bundled
-# redistributable can finish. Any Monarch/SmartCut licence, activation or dongle prompt still stops the run.
+# Run 10 (approved, user TG 87592839 "Yes dude yes for all" + TG 87603860 "Yes for all options with
+# screen records"): install 9.3.0 fully to X: with 1fps screen recording, answer Yes ONLY to the Apple
+# QuickTime 7 License Agreement; any Monarch/SmartCut licence, activation or dongle prompt still stops
+# the run. Then 9.5.0 update over it, wiring diffs, phone-home host scan, video artifact.
 # Observe only. Downloads deleted. No commits.
 on:
   push:
@@ -50,6 +51,14 @@ jobs:
           New-Item -ItemType Directory -Force "C:\SmartCutX" | Out-Null
           subst X: C:\SmartCutX
           subst
+
+      - name: Start screen recording (1 fps frames)
+        shell: pwsh
+        run: |
+          $rec = "$env:RUNNER_TEMP\rec"; New-Item -ItemType Directory -Force $rec | Out-Null
+          $p = Start-Process pwsh -ArgumentList '-NoProfile','-File',"probe\screen-record.ps1",'-OutDir',"$env:RUNNER_TEMP\frames",'-StopFile',"$rec\stop.flag",'-IntervalMs','1000' -PassThru -WindowStyle Hidden
+          $p.Id | Out-File "$rec\recorder.pid"
+          "recorder pid: $($p.Id)"
 
       - name: Install 9.3.0 with window watch + default-answer
         id: install93
@@ -218,6 +227,32 @@ jobs:
           $hosts.Keys | Sort-Object | ForEach-Object { [void]$out.Add($_) }
           $out | Out-File "$b\phone-home.txt" -Encoding utf8
           Get-Content "$b\phone-home.txt"
+
+      - name: Stop recording and assemble video
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $rec = "$env:RUNNER_TEMP\rec"
+          New-Item -ItemType File -Force "$rec\stop.flag" | Out-Null
+          $pidFile = "$rec\recorder.pid"
+          if (Test-Path $pidFile) {
+            $rpid = [int](Get-Content $pidFile)
+            $rp = Get-Process -Id $rpid -ErrorAction SilentlyContinue
+            if ($rp) { Wait-Process -Id $rpid -Timeout 15 -ErrorAction SilentlyContinue; if (-not $rp.HasExited) { Stop-Process -Id $rpid -Force } }
+          }
+          "frames captured: " + (Get-ChildItem "$env:RUNNER_TEMP\frames" -Filter f*.png -ErrorAction SilentlyContinue).Count
+          ffmpeg -version | Select-Object -First 1
+          ffmpeg -framerate 2 -i "$env:RUNNER_TEMP\frames\f%05d.png" -vf "scale=1024:-2" -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p "$rec\install-update.mp4" 2>&1 | Select-Object -Last 5
+          if (Test-Path "$rec\install-update.mp4") { "video bytes: " + (Get-Item "$rec\install-update.mp4").Length }
+
+      - name: Upload screen recording
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen-recording
+          path: ${{ runner.temp }}\rec\install-update.mp4
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Upload stage-3 evidence (diffs + phone-home)
         if: ${{ always() }}

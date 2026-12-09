@@ -87,7 +87,9 @@ $script:quickTimeEulaYes = $false
       if ($w.Class -match '#32770|MsiDialog' -or $w.Title -match 'Setup|Install|Error|SmartCut|QuickTime') { Take-Shot $w.Title }
       $allText = ($ctls -join ' ')
       $answered = $false
-      if ($allText -match 'licen[cs]e|activat|serial|dongle|product key|register') {
+      $isDongleDrv = ($w.Title -match 'Monarch USB Dongle Driver')
+      if ($isDongleDrv) { "   (Monarch USB Dongle Driver installer window - its own name contains 'dongle'; not a licence prompt, ignoring keyword match)" }
+      if ((-not $isDongleDrv) -and ($allText -match 'licen[cs]e|activat|serial|dongle|product key|register')) {
         $isQtEula = ($AllowQuickTimeEula -and $w.Title -match 'QuickTime' -and $allText -match 'License Agreement' -and $allText -match 'Do you accept all the terms')
         if ($isQtEula) {
           "   -> Apple QuickTime 7 License Agreement - answering YES (explicitly allowed by user; Monarch prompts still stop the run)"
