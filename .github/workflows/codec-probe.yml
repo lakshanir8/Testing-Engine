@@ -1,0 +1,110 @@
+name: codec-probe
+# Runs once when this file is pushed to v1.0-test, and again only if this file changes.
+# Downloads happen inside the run into $RUNNER_TEMP and are deleted at the end.
+# Nothing is committed, no artifacts are uploaded.
+on:
+  push:
+    branches: [v1.0-test]
+    paths: ['.github/workflows/codec-probe.yml']
+
+concurrency:
+  group: codec-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download sources (temp only)
+        shell: pwsh
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"; New-Item -ItemType Directory -Force $dl | Out-Null
+          $exe = "$dl\setup.exe"
+          curl.exe -sSL -o $exe "https://idr01.zata.ai/smartproject/SCPRO-Version/SmartCutHDPro-9.5.0-24870.exe"
+          if (Test-Path $exe) { "installer OK, bytes: " + (Get-Item $exe).Length } else { "installer download FAILED"; exit 1 }
+          $zipOk = $false
+          foreach ($u in @(
+            "https://objectstorage.ap-mumbai-1.oraclecloud.com/n/bmfyymqq69fp/b/SCPRO-Version/o/Ver-9.0/006_Codec%26Converter.zip",
+            "https://objectstorage.ap-mumbai-1.oraclecloud.com/n/bmfyymqq69fp/b/SCPRO-Version/o/Ver-9.0/006_Codec&Converter.zip"
+          )) {
+            curl.exe -sSL -o "$dl\codec.zip" $u
+            if ((Test-Path "$dl\codec.zip") -and (Get-Item "$dl\codec.zip").Length -gt 1000) { $zipOk = $true; break }
+          }
+          if ($zipOk) { "codec zip OK, bytes: " + (Get-Item "$dl\codec.zip").Length } else { "codec zip NOT FOUND at relayed path (404) - continuing with installer only" }
+
+      - name: Inspect codec zip (names, sizes, tool versions)
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $z = "$env:RUNNER_TEMP\dl\codec.zip"
+          if (-not (Test-Path $z)) { "no zip, skipped"; exit 0 }
+          $x = "$env:RUNNER_TEMP\zipx"; Expand-Archive -Force $z $x
+          Get-ChildItem -Recurse $x | Select-Object @{n='rel';e={$_.FullName.Replace($x,'')}}, Length | Format-Table -AutoSize | Out-String -Width 200
+          Get-ChildItem -Recurse $x -Include *.exe | ForEach-Object {
+            "== " + $_.Name + " " + $_.VersionInfo.FileVersion
+            if ($_.Name -match 'ffmpeg|ffprobe|convert|codec') {
+              $o = & $_.FullName -version 2>&1 | Select-Object -First 6
+              $o
+            }
+          }
+
+      - name: Silent-install SmartCutHD Pro to temp
+        shell: pwsh
+        run: |
+          $dst = "$env:RUNNER_TEMP\sc"
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup.exe" -ArgumentList "/S /D=$dst" -PassThru
+          if (-not $p.WaitForExit(240000)) { "installer did not finish in 240s, killing"; $p.Kill() }
+          "installer exit: " + $p.ExitCode
+          if (Test-Path $dst) { "installed to $dst" } else { "silent install produced no dir - will try 7z unpack"; & "C:\Program Files\7-Zip\7z.exe" x "$env:RUNNER_TEMP\dl\setup.exe" "-o$dst" -y | Select-Object -Last 3 }
+
+      - name: Inspect installed tree (names, sizes, versions)
+        shell: pwsh
+        run: |
+          $dst = "$env:RUNNER_TEMP\sc"
+          if (-not (Test-Path $dst)) { "no install dir, skipped"; exit 0 }
+          Get-ChildItem -Recurse $dst -File |
+            Where-Object { $_.Name -notmatch 'licen|activat|dongle|eeprom' } |
+            Select-Object @{n='rel';e={$_.FullName.Replace($dst,'')}}, Length,
+              @{n='FileVer';e={$_.VersionInfo.FileVersion}}, @{n='Product';e={$_.VersionInfo.ProductName}} |
+            Sort-Object rel | Format-Table -AutoSize | Out-String -Width 220
+
+      - name: Probe proxy/stabilise codec stack
+        shell: pwsh
+        run: |
+          $dst = "$env:RUNNER_TEMP\sc"
+          if (-not (Test-Path $dst)) { "no install dir, skipped"; exit 0 }
+          $hits = Get-ChildItem -Recurse $dst -File | Where-Object { $_.Name -match 'ffmpeg|ffprobe|gyro|vidstab|vid.stab|proxy|stab|x264|x265|nvenc' -and $_.Name -notmatch 'licen|activat|dongle|eeprom' }
+          "== codec/proxy related files:"; $hits | Select-Object @{n='rel';e={$_.FullName.Replace($dst,'')}}, Length | Format-Table -AutoSize | Out-String -Width 200
+          foreach ($f in ($hits | Where-Object { $_.Extension -eq '.exe' })) {
+            "== " + $f.Name
+            try {
+              $job = Start-Job { param($p) & $p -version 2>&1 | Select-Object -First 8 } -ArgumentList $f.FullName
+              if (Wait-Job $job -Timeout 20) { Receive-Job $job } else { "(no -version output in 20s)" }
+              Remove-Job $job -Force
+            } catch { "(probe failed: " + $_.Exception.Message + ")" }
+          }
+          "== small text configs mentioning proxy/stabilise (licence-related names excluded):"
+          Get-ChildItem -Recurse $dst -Include *.xml,*.json,*.ini,*.cfg,*.txt -File |
+            Where-Object { $_.Name -notmatch 'licen|activat|dongle|eeprom' -and $_.Length -lt 200000 } |
+            Select-String -Pattern 'proxy|stabili|ffmpeg|gyro|nvenc|x26[45]' -List |
+            ForEach-Object { "-- " + $_.Path.Replace($dst,'') }
+
+      - name: Run check on proxy tool
+        shell: pwsh
+        run: |
+          $dst = "$env:RUNNER_TEMP\sc"
+          if (-not (Test-Path $dst)) { "no install dir, skipped"; exit 0 }
+          $tool = Get-ChildItem -Recurse $dst -Include *Proxy*.exe,ProxyCreator*.exe -File | Select-Object -First 1
+          if (-not $tool) { "no proxy tool exe found"; exit 0 }
+          "== launching " + $tool.Name + " (30s cap, no input)"
+          $job = Start-Job { param($p) & $p 2>&1 | Select-Object -First 40 } -ArgumentList $tool.FullName
+          if (Wait-Job $job -Timeout 30) { Receive-Job $job; "exited" } else { "(still running after 30s, terminated)"; Stop-Job $job }
+          Remove-Job $job -Force
+
+      - name: Cleanup
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\dl","$env:RUNNER_TEMP\zipx","$env:RUNNER_TEMP\sc" -ErrorAction SilentlyContinue
+          "cleaned"
