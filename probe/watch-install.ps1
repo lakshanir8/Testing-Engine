@@ -4,7 +4,8 @@ param(
   [string]$ShotsDir,
   [string]$Phase = 'p1',
   [int]$CapSeconds = 720,
-  [string]$ResultFile = ''
+  [string]$ResultFile = '',
+  [switch]$AllowQuickTimeEula
 )
 $sig = @'
 using System;
@@ -64,11 +65,13 @@ function Take-Shot($name) {
 
 $argLine = '/VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $LogPath + '"'
 "launching: $Installer"
+if ($AllowQuickTimeEula) { "QuickTime EULA answering ENABLED (user-approved for the Apple QuickTime 7 License Agreement dialog only)" }
 $proc = Start-Process -FilePath $Installer -ArgumentList $argLine -PassThru
 $seen = @{}
 $elapsed = 0
 $script:licencePromptSeen = $false
-while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
+$script:quickTimeEulaYes = $false
+:watchloop while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
   Start-Sleep -Seconds 12; $elapsed += 12
   $tops = Get-TopWindows
   foreach ($w in $tops) {
@@ -81,17 +84,36 @@ while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
       $ctls = Get-ChildCtl $w.Handle
       $hasBtn = $false
       foreach ($c in $ctls) { "   ctl: $c"; if ($c -match '^Button') { $hasBtn = $true } }
-      if ($w.Class -match '#32770' -or $w.Title -match 'Setup|Install|Error|SmartCut') { Take-Shot $w.Title }
+      if ($w.Class -match '#32770|MsiDialog' -or $w.Title -match 'Setup|Install|Error|SmartCut|QuickTime') { Take-Shot $w.Title }
       $allText = ($ctls -join ' ')
+      $answered = $false
       if ($allText -match 'licen[cs]e|activat|serial|dongle|product key|register') {
-        "   -> LICENCE/ACTIVATION-LOOKING PROMPT - NOT answering; screenshot taken, stopping the install"
-        Take-Shot ($w.Title + '_LICENCEPROMPT')
-        $script:licencePromptSeen = $true
-        break
+        $isQtEula = ($AllowQuickTimeEula -and $w.Title -match 'QuickTime' -and $allText -match 'License Agreement' -and $allText -match 'Do you accept all the terms')
+        if ($isQtEula) {
+          "   -> Apple QuickTime 7 License Agreement - answering YES (explicitly allowed by user; Monarch prompts still stop the run)"
+          Take-Shot ($w.Title + '_EULA-ANSWERED-YES')
+          try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 700; [System.Windows.Forms.SendKeys]::SendWait('%y') } catch { "   sendkeys failed: " + $_.Exception.Message }
+          $script:quickTimeEulaYes = $true
+          $answered = $true
+        } else {
+          "   -> LICENCE/ACTIVATION-LOOKING PROMPT - NOT answering; screenshot taken, stopping the install"
+          Take-Shot ($w.Title + '_LICENCEPROMPT')
+          $script:licencePromptSeen = $true
+          break watchloop
+        }
       }
-      if ($hasBtn -and $w.Class -match '#32770') {
+      if ((-not $answered) -and $hasBtn -and $w.Class -match '#32770') {
         "   -> dialog with buttons; answering with default (ENTER)"
         try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
+        $answered = $true
+      }
+      if ((-not $answered) -and $AllowQuickTimeEula -and $w.Title -match 'QuickTime' -and $w.Class -match 'MsiDialog' -and $hasBtn) {
+        if ($allText -match '&Next|&Install|&Finish|OK|&Yes|&Typical') {
+          "   -> QuickTime MSI dialog with an advance button; answering with ENTER"
+          try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
+        } else {
+          "   -> QuickTime MSI dialog without an advance button (progress/Cancel only); leaving it alone"
+        }
       }
     }
   }
@@ -100,7 +122,7 @@ while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
     Take-Shot 'heartbeat-desktop'
     "-- heartbeat ${elapsed}s; visible top windows:"
     foreach ($w in $tops) { if ($w.Title -ne '' -and $w.Title -ne 'Program Manager') { "   win: [$($w.Class)] $($w.Title)" } }
-    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'setup|install|inno|unins|SmartCut|tmp' } | ForEach-Object { "   proc: $($_.Name) id=$($_.Id) cpu=$([math]::Round($_.CPU,1))s" }
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'setup|install|inno|unins|SmartCut|QuickTime|msiexec|tmp' } | ForEach-Object { "   proc: $($_.Name) id=$($_.Id) cpu=$([math]::Round($_.CPU,1))s" }
   }
 }
 if ($script:licencePromptSeen) { "RESULT: stopped at licence/activation prompt" }
@@ -114,11 +136,12 @@ if (Test-Path $LogPath) { "== install.log tail:"; Get-Content $LogPath -Tail 20 
 $procExited = $false; $exitCode = ''
 try { $procExited = [bool]$proc.HasExited; if ($procExited) { $exitCode = [string]$proc.ExitCode } } catch {}
 $installOk = ($procExited -and ($exitCode -eq '0') -and (-not $script:licencePromptSeen))
-"RESULT install_ok=$installOk licence_stop=$($script:licencePromptSeen) proc_exited=$procExited exit_code=$exitCode elapsed=$elapsed"
+"RESULT install_ok=$installOk licence_stop=$($script:licencePromptSeen) qt_eula_yes=$($script:quickTimeEulaYes) proc_exited=$procExited exit_code=$exitCode elapsed=$elapsed"
 if ($ResultFile -ne '') {
   $lines = @(
     "install_ok=$($installOk.ToString().ToLower())",
     "licence_stop=$($script:licencePromptSeen.ToString().ToLower())",
+    "qt_eula_yes=$($script:quickTimeEulaYes.ToString().ToLower())",
     "proc_exited=$($procExited.ToString().ToLower())",
     "exit_code=$exitCode",
     "elapsed=$elapsed"

@@ -1,7 +1,8 @@
 name: codec-probe
-# Run 8 (approved, user Telegram via Main 00:22): install 9.3.0 fully to X:, upload evidence
-# immediately, then 9.5.0 update over it, upload again, then wiring diffs + phone-home host scan.
-# Observe only. Stop at any licence/activation prompt (never answered). Downloads deleted. No commits.
+# Run 9 (approved, user Telegram 87592839 "Yes dude yes for all" via Main 04:18): same as run 8 plus
+# ONE explicit allowance: answer Yes to the Apple QuickTime 7 License Agreement dialog so the bundled
+# redistributable can finish. Any Monarch/SmartCut licence, activation or dongle prompt still stops the run.
+# Observe only. Downloads deleted. No commits.
 on:
   push:
     branches: [v1.0-test]
@@ -55,7 +56,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 32
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 1500 -ResultFile "$env:RUNNER_TEMP\res-93.txt" *> "$env:RUNNER_TEMP\watch-93.txt"
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 1500 -ResultFile "$env:RUNNER_TEMP\res-93.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-93.txt"
           Get-Content "$env:RUNNER_TEMP\watch-93.txt"
           $res = @{}
           if (Test-Path "$env:RUNNER_TEMP\res-93.txt") { Get-Content "$env:RUNNER_TEMP\res-93.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
@@ -102,7 +103,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 32
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 1500 -ResultFile "$env:RUNNER_TEMP\res-95.txt" *> "$env:RUNNER_TEMP\watch-95.txt"
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 1500 -ResultFile "$env:RUNNER_TEMP\res-95.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-95.txt"
           Get-Content "$env:RUNNER_TEMP\watch-95.txt"
           $res = @{}
           if (Test-Path "$env:RUNNER_TEMP\res-95.txt") { Get-Content "$env:RUNNER_TEMP\res-95.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
