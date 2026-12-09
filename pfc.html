@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ProxyFileCreator | Professional Video Utility</title>
+<style>
+:root{
+  --bg:#0b0d12; --panel:#14161d; --panel2:#191b24; --border:#24262f;
+  --text:#e8eaf0; --muted:#9aa0ae; --dim:#5c6270;
+  --purple:#8b8df8; --purple-dk:#6d6fe0; --orange:#e8890c;
+  --green:#3ecf8e; --green-btn:#1fa35c; --red:#e5484d; --blue:#5b8def;
+}
+*{box-sizing:border-box;margin:0;padding:0;font-family:"Segoe UI",Inter,Roboto,Arial,sans-serif;}
+body{background:#000;display:flex;justify-content:center;align-items:flex-start;}
+.app{width:1280px;height:720px;background:var(--bg);color:var(--text);display:flex;flex-direction:column;overflow:hidden;position:relative;}
+/* header */
+header{display:flex;align-items:center;gap:18px;padding:10px 16px;border-bottom:1px solid var(--border);}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;}
+.logo .ic{width:22px;height:22px;border:1.5px solid var(--purple);border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:var(--purple);}
+.logo small{color:var(--dim);font-weight:400;margin-left:4px;font-size:11px;}
+nav{display:flex;gap:6px;margin-left:12px;}
+nav button{background:transparent;border:1px solid transparent;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.4px;padding:7px 14px;border-radius:6px;cursor:pointer;display:flex;align-items:center;gap:6px;}
+nav button.active{background:var(--panel2);border-color:#2e3a55;color:#cfe3ff;}
+nav button:hover{color:var(--text);}
+.sys{margin-left:auto;display:flex;gap:16px;font-size:11px;color:var(--muted);}
+.sys b{color:var(--text);font-weight:600;}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:5px;}
+/* mode row */
+.moderow{display:flex;align-items:center;padding:12px 16px 4px;}
+.moderow .lbl{font-size:11px;font-weight:700;letter-spacing:.5px;color:var(--muted);display:flex;gap:8px;align-items:center;}
+.modes{margin-left:auto;display:flex;background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow:hidden;}
+.modes button{background:transparent;border:none;color:var(--muted);font-size:11.5px;font-weight:600;padding:8px 18px;cursor:pointer;display:flex;gap:7px;align-items:center;}
+.modes button.active{background:var(--orange);color:#1a1206;}
+/* panels */
+.row{display:flex;gap:14px;padding:12px 16px;}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px;}
+.node{flex:1.15;}
+.node h4,.tele h4{font-size:10.5px;color:var(--muted);letter-spacing:.6px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px;}
+.badge{font-size:9.5px;font-weight:700;padding:3px 9px;border-radius:20px;letter-spacing:.4px;}
+.badge.enc{color:var(--green);border:1px solid var(--green);background:rgba(62,207,142,.08);}
+.bigfile{font-size:17px;font-weight:600;margin:4px 0 10px;}
+.kv{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin:5px 0;}
+.kv b{color:var(--text);font-weight:600;}
+.kv .green{color:var(--green);}
+.elapsed{font-family:"Consolas",monospace;color:var(--green);font-size:20px;text-align:right;}
+.small-lbl{font-size:9px;color:var(--dim);letter-spacing:.6px;text-align:right;}
+.pct{font-size:15px;font-weight:700;}
+.bar{height:5px;background:#262933;border-radius:4px;margin:4px 0 10px;overflow:hidden;}
+.bar i{display:block;height:100%;background:var(--purple);border-radius:4px;transition:width .3s;}
+.bar.g i{background:var(--green);}
+.tele{flex:1;}
+.trow{margin:8px 0;}
+.trow .tlabel{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);}
+.trow .tlabel b{color:var(--text);}
+.nv{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:11.5px;}
+.nv .chip{background:#1d2b1d;color:#76e09a;border:1px solid #2c4a33;font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;}
+.eng-state{margin-left:auto;font-size:9.5px;font-weight:700;letter-spacing:.5px;color:var(--green);}
+.eng-state.paused{color:var(--muted);}
+/* queue */
+.queue{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;padding:0 16px;}
+.qhead{display:flex;align-items:center;gap:14px;margin:2px 0 8px;}
+.qhead h3{font-size:14px;font-weight:600;}
+.filters{display:flex;background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow:hidden;}
+.filters button{background:transparent;border:none;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.4px;padding:6px 13px;cursor:pointer;}
+.filters button span{opacity:.6;margin-left:4px;}
+.filters button.active{background:var(--panel2);color:var(--text);}
+table{width:100%;border-collapse:collapse;}
+thead th{font-size:9.5px;color:var(--dim);letter-spacing:.6px;text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);}
+tbody td{padding:7px 10px;border-bottom:1px solid #1b1d26;font-size:11.5px;vertical-align:middle;}
+tbody tr:hover{background:#151822;}
+.pill{font-size:9.5px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:.3px;}
+.pill.enc{color:var(--green);border:1px solid var(--green);}
+.pill.pend{color:#8ea2c9;border:1px solid #3a4a6b;}
+.pill.done{color:var(--green);border:1px solid var(--green);background:rgba(62,207,142,.1);}
+.pill.fail{color:var(--red);border:1px solid var(--red);}
+.fname{font-weight:600;}
+.fpath{color:var(--dim);font-size:10px;margin-top:2px;}
+.qbar{width:150px;height:5px;background:#262933;border-radius:4px;display:inline-block;vertical-align:middle;margin-right:8px;overflow:hidden;}
+.qbar i{display:block;height:100%;background:var(--purple);}
+.abort{background:transparent;border:1px solid var(--red);color:var(--red);font-size:10px;font-weight:600;padding:4px 12px;border-radius:6px;cursor:pointer;}
+.rm{background:transparent;border:none;color:var(--dim);font-size:13px;cursor:pointer;}
+.empty{color:var(--dim);text-align:center;padding:60px 0;font-size:12px;}
+/* footer */
+footer{display:flex;align-items:center;gap:18px;padding:10px 16px;border-top:1px solid var(--border);}
+.fgroup{display:flex;flex-direction:column;gap:4px;}
+.fgroup label{font-size:9px;color:var(--dim);letter-spacing:.6px;font-weight:700;}
+select{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:11px;min-width:170px;}
+.fright{margin-left:auto;display:flex;align-items:center;gap:12px;}
+.fstate{font-size:9.5px;font-weight:700;letter-spacing:.5px;color:var(--muted);}
+.fstate.on{color:var(--green);}
+.btn{border:none;border-radius:7px;font-size:12px;font-weight:700;padding:9px 20px;cursor:pointer;display:flex;align-items:center;gap:7px;}
+.btn.purple{background:var(--purple);color:#12131f;}
+.btn.green{background:var(--green-btn);color:#fff;}
+.btn.red{background:#b02525;color:#fff;}
+/* modal */
+.overlay{position:absolute;inset:0;background:rgba(0,0,0,.75);display:none;align-items:center;justify-content:center;}
+.overlay.show{display:flex;}
+.modal{width:450px;background:#101218;border:1px solid var(--border);border-radius:12px;overflow:hidden;}
+.modal .mhead{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;font-size:14px;font-weight:600;border-bottom:1px solid var(--border);}
+.modal .x{background:none;border:none;color:var(--muted);font-size:15px;cursor:pointer;}
+.mbody{display:flex;gap:14px;padding:18px;}
+.opt{flex:1;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:26px 10px;text-align:center;cursor:pointer;}
+.opt:hover{border-color:var(--purple);}
+.opt .oic{font-size:22px;margin-bottom:8px;}
+.opt b{display:block;font-size:13px;}
+.opt span{font-size:10px;color:var(--dim);}
+.mfoot{display:flex;justify-content:flex-end;gap:10px;padding:14px 18px;border-top:1px solid var(--border);}
+.mfoot .cancel{background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;}
+.mfoot .go{background:var(--purple);border:none;color:#12131f;font-size:12px;font-weight:600;padding:8px 18px;border-radius:7px;cursor:pointer;}
+/* completed */
+.chead{padding:14px 16px 4px;}
+.chead h2{font-size:19px;font-weight:700;}
+.chead p{font-size:9.5px;color:var(--dim);letter-spacing:.7px;font-weight:700;}
+.stats{display:flex;gap:14px;padding:12px 16px;}
+.stat{flex:1;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 18px;}
+.stat .sl{font-size:9.5px;color:var(--dim);letter-spacing:.6px;font-weight:700;}
+.stat .sv{font-size:23px;font-weight:800;margin-top:4px;}
+.sv.green{color:var(--green);} .sv.blue{color:var(--blue);}
+.stat.report{display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted);cursor:pointer;font-size:10px;font-weight:700;letter-spacing:.5px;gap:6px;}
+.searchrow{display:flex;gap:10px;padding:0 16px 10px;}
+.searchrow input{flex:1;background:var(--panel);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:9px 14px;font-size:11px;letter-spacing:.4px;}
+.tag{font-size:10px;color:var(--muted);border:1px solid var(--border);padding:2px 8px;border-radius:4px;}
+.foot-note{padding:8px 16px;font-size:9.5px;color:var(--dim);letter-spacing:.5px;}
+.view{display:none;flex:1;flex-direction:column;overflow:auto;}
+.view.active{display:flex;}
+.placeholder{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--dim);gap:8px;}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo"><span class="ic">&#11166;</span>ProxyFileCreator<small>v1.0.18</small></div>
+    <nav>
+      <button class="active" data-v="queue">&#9783; QUEUE</button>
+      <button data-v="completed">&#10003; COMPLETED</button>
+      <button data-v="settings">&#9881; SETTINGS</button>
+      <button data-v="logs">&#9658; LOGS</button>
+    </nav>
+    <div class="sys">
+      <span><span class="dot"></span>CPU: <b id="cpu">4%</b></span>
+      <span><span class="dot"></span>GPU: <b id="gpu">2%</b></span>
+      <span><span class="dot"></span>RAM: <b id="ram">14.6 GB</b></span>
+    </div>
+  </header>
+
+  <!-- QUEUE VIEW -->
+  <div class="view active" id="v-queue">
+    <div class="moderow">
+      <span class="lbl">&#9783; ENGINE PROCESSING MODE:</span>
+      <div class="modes">
+        <button data-m="proxy">&#128194; Proxy Creation Only</button>
+        <button data-m="stab" class="active">&#9878; Batch Stabilize Only</button>
+        <button data-m="dual">&#9889; Dual (Stabilize + Proxy)</button>
+      </div>
+    </div>
+    <div class="row">
+      <div class="card node">
+        <h4>PROCESSING ENGINE NODE 01 <span class="badge enc" id="nodeBadge" style="display:none">ENCODING</span></h4>
+        <div class="bigfile" id="curFile">No Active Tasks in Batch Queue</div>
+        <div class="kv"><span>TARGET: &#128193; <b id="target">N/A</b></span><span><span class="small-lbl">ELAPSED TIME</span><br><span class="elapsed" id="elapsed">00:00:00</span> S</span></div>
+        <div class="kv"><span>&#128190; Encoded Size: <b id="encsize">0.0 MB / 0.0 MB</b></span><span>PROGRESS: <span class="pct" id="pct">0%</span></span></div>
+        <div class="bar"><i id="fileBar" style="width:0%"></i></div>
+        <div class="kv"><span>&#9202; Est. Remaining: <b class="green" id="eta">N/A</b></span></div>
+        <div class="kv"><span>&#10070; Total Batch Progress (<b id="batchCount">0 / 0 files</b>)</span><b id="batchPct">0%</b></div>
+        <div class="bar g"><i id="batchBar" style="width:0%"></i></div>
+      </div>
+      <div class="card tele">
+        <h4>&#128308; SYSTEM TELEMETRY MONITOR</h4>
+        <div class="trow"><div class="tlabel"><span>&#9679; CPU Load (Intel Core i9-14900K)</span><b id="tCpu">4%</b></div><div class="bar g"><i id="tCpuBar" style="width:4%"></i></div></div>
+        <div class="trow"><div class="tlabel"><span>NVIDIA NVENC Hardware Load (GeForce RTX 2060 SUPER)</span><b id="tGpu">2%</b></div><div class="bar g"><i id="tGpuBar" style="width:2%"></i></div></div>
+        <div class="trow"><div class="tlabel"><span>RAM Usage</span><b id="tRam">14.6 GB (18%)</b></div><div class="bar" style="background:#2c2030"><i id="tRamBar" style="width:18%;background:#c084fc"></i></div></div>
+        <div class="nv"><span style="color:var(--muted)">Active Hardware Acceleration:</span></div>
+        <div class="nv"><span class="chip">NVIDIA</span> NVIDIA NVENC H.264 (GeForce RTX 2060 SUPER) <span class="eng-state paused" id="engState">ENGINE PAUSED</span></div>
+      </div>
+    </div>
+    <div class="queue">
+      <div class="qhead">
+        <h3>Batch Transcode Queue</h3>
+        <div class="filters" id="filters">
+          <button class="active" data-f="ALL">ALL <span id="cAll">0</span></button>
+          <button data-f="ENCODING">ENCODING <span id="cEnc">0</span></button>
+          <button data-f="PENDING">PENDING <span id="cPen">0</span></button>
+          <button data-f="COMPLETE">COMPLETE <span id="cCom">0</span></button>
+          <button data-f="FAILED">FAILED <span id="cFai">0</span></button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>STATUS STATE</th><th>MEDIA FILENAME</th><th>CODEC / PRESET</th><th>ENCODING PROGRESS</th><th>BITRATE</th><th style="text-align:right">QUEUE ACTIONS</th></tr></thead>
+        <tbody id="qbody"><tr><td colspan="6" class="empty" id="emptyMsg">No files matching 'ALL' status.</td></tr></tbody>
+      </table>
+    </div>
+    <footer>
+      <div class="fgroup"><label>H/W ENCODER</label><select><option>[NVIDIA] NVIDIA NVENC H.264</option><option>[CPU] libx264 (Software)</option></select></div>
+      <div class="fgroup"><label>QUALITY PRESET</label><select><option>Medium (Better - 50% Scale)</option><option>High (Best - 100% Scale)</option><option>Low (Draft - 25% Scale)</option></select></div>
+      <div class="fright">
+        <span class="fstate" id="footState">ENGINE PAUSED</span>
+        <button class="btn purple" id="addMedia">+ Add Media</button>
+        <button class="btn green" id="startBtn">&#9658; START</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- COMPLETED VIEW -->
+  <div class="view" id="v-completed">
+    <div class="chead"><h2>Completed</h2><p>PROCESSED ASSET HISTORY</p></div>
+    <div class="stats">
+      <div class="stat"><div class="sl">TOTAL FINISHED</div><div class="sv" id="stTotal">265</div></div>
+      <div class="stat"><div class="sl">STORAGE SAVED</div><div class="sv green">17.9 GB</div></div>
+      <div class="stat"><div class="sl">SUCCESS RATE</div><div class="sv blue">100%</div></div>
+      <div class="stat report">&#11015;<br>EXPORT REPORT</div>
+    </div>
+    <div class="searchrow"><input id="cSearch" placeholder="SEARCH COMPLETED FILES..."><select><option>ALL CODECS</option><option>H264_NVENC</option><option>H.265 (Gyroflow)</option><option>Dual (VidStab + Proxy)</option></select></div>
+    <table>
+      <thead><tr><th>STATUS</th><th>FILENAME</th><th>CODEC</th><th>DURATION</th><th>SIZE</th><th style="text-align:right">ACTIONS</th></tr></thead>
+      <tbody id="cbody"></tbody>
+    </table>
+    <div class="foot-note" id="cFoot">SHOWING 265 OF 265 ASSETS</div>
+  </div>
+
+  <!-- SETTINGS VIEW (not shown in source video) -->
+  <div class="view" id="v-settings">
+    <div class="chead"><h2>Settings</h2><p>ENGINE CONFIGURATION</p></div>
+    <div class="placeholder">&#9881;<br>This screen was not visible in the source video.<br>Placeholder to preserve the tab structure.</div>
+  </div>
+
+  <!-- LOGS VIEW (not shown in source video) -->
+  <div class="view" id="v-logs">
+    <div class="chead"><h2>Logs</h2><p>ENGINE OUTPUT</p></div>
+    <div class="placeholder">&#9658;<br>This screen was not visible in the source video.<br>Placeholder to preserve the tab structure.</div>
+  </div>
+
+  <!-- MODAL -->
+  <div class="overlay" id="overlay">
+    <div class="modal">
+      <div class="mhead">Add Media to Queue <button class="x" id="mClose">&#10005;</button></div>
+      <div class="mbody">
+        <div class="opt"><div class="oic">&#128196;</div><b>Select Files</b><span>Individual multi-file picker</span></div>
+        <div class="opt"><div class="oic">&#128193;</div><b>Select Folder</b><span>Recursive directory scan</span></div>
+      </div>
+      <div class="mfoot"><button class="cancel" id="mCancel">Cancel</button><button class="go" id="mGo">Select &amp; Add Files</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const demoFiles = [
+  {name:"GoPro Hero 10.MP4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\GoPro Hero 10_Stabilized.MP4", pct:67},
+  {name:"GoPro Hero 6.MP4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\GoPro Hero 6_Stabilized.MP4", pct:52},
+  {name:"Sony a7sIII 1080p 28mm.MP4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\Sony a7sIII 1080p 28mm_Stabilized.MP4", pct:72},
+  {name:"Sony a7sIII 1080p 70mm.MP4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\Sony a7sIII 1080p 70mm_Stabilized.MP4", pct:0},
+  {name:"Sony RX100VII.MP4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\Sony RX100VII_Stabilized.MP4", pct:0},
+  {name:"Train Crossing.mp4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\Train Crossing_Stabilized.mp4", pct:0},
+];
+const completedRows = [
+  ["Train Crossing_Stabilized.mp4","H264_NVENC","00:01:05","48.7 MB"],
+  ["GoPro Hero 6_Stabilized.MP4","H.265 (Gyroflow)","00:00:34","276.1 MB"],
+  ["Sony RX100VII_Stabilized.MP4","H.265 (Gyroflow)","00:00:10","136.9 MB"],
+  ["Sony a7sIII 1080p 70mm_Stabilized.MP4","H.265 (Gyroflow)","00:00:18","115.7 MB"],
+  ["GoPro Hero 10_Stabilized.MP4","H.265 (Gyroflow)","00:00:23","126.4 MB"],
+  ["Sony a7sIII 1080p 28mm_Stabilized.MP4","H.265 (Gyroflow)","00:00:14","91.5 MB"],
+  ["00013_Stabilized.MTS.mvf","Dual (VidStab + Proxy)","00:00:45","313.6 MB"],
+];
+let queue = [], running = false, timer = null, secs = 0, filter = "ALL";
+
+// tabs
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  document.getElementById('v-'+b.dataset.v).classList.add('active');
+});
+// modes
+document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.modes button').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');
+});
+// modal
+const ov=document.getElementById('overlay');
+document.getElementById('addMedia').onclick=()=>ov.classList.add('show');
+document.getElementById('mClose').onclick=()=>ov.classList.remove('show');
+document.getElementById('mCancel').onclick=()=>ov.classList.remove('show');
+document.getElementById('mGo').onclick=()=>{
+  ov.classList.remove('show');
+  demoFiles.forEach((f,i)=>queue.push({...f, state: i<3?"ENCODING":"PENDING"}));
+  queue.forEach(f=>f.state="PENDING");
+  renderQueue();
+};
+// filters
+document.querySelectorAll('#filters button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#filters button').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active'); filter=b.dataset.f; renderQueue();
+});
+function counts(){
+  return {ALL:queue.length,
+    ENCODING:queue.filter(f=>f.state=="ENCODING").length,
+    PENDING:queue.filter(f=>f.state=="PENDING").length,
+    COMPLETE:queue.filter(f=>f.state=="COMPLETE").length,
+    FAILED:queue.filter(f=>f.state=="FAILED").length};
+}
+function renderQueue(){
+  const c=counts();
+  cAll.textContent=c.ALL; cEnc.textContent=c.ENCODING; cPen.textContent=c.PENDING; cCom.textContent=c.COMPLETE; cFai.textContent=c.FAILED;
+  const rows=queue.map((f,i)=>({...f,i})).filter(f=>filter=="ALL"||f.state==filter||(filter=="COMPLETE"&&f.state=="COMPLETE"));
+  const tb=document.getElementById('qbody');
+  if(!rows.length){tb.innerHTML=`<tr><td colspan="6" class="empty">No files matching '${filter}' status.</td></tr>`;}
+  else tb.innerHTML=rows.map(f=>{
+    const pill = f.state=="ENCODING"?'<span class="pill enc">&#8635; ENCODING</span>'
+      : f.state=="PENDING"?'<span class="pill pend">&#10711; PENDING</span>'
+      : f.state=="COMPLETE"?'<span class="pill done">&#10003; COMPLETE</span>'
+      : '<span class="pill fail">&#10005; FAILED</span>';
+    const act = f.state=="ENCODING"?`<button class="abort" data-i="${f.i}">Abort</button><button class="rm" data-i="${f.i}">&#10005;</button>`
+      : f.state=="PENDING"?`<button class="rm" data-i="${f.i}">&#10005;</button>`:'';
+    const plabel = f.state=="ENCODING"?"ENCODING":f.state=="PENDING"?"PENDING":f.state;
+    return `<tr><td>${pill}</td>
+      <td><div class="fname">${f.name}</div><div class="fpath">${f.out}</div></td>
+      <td>Stabilize Master (100%)</td>
+      <td>${f.pct}% &nbsp;<span class="qbar"><i style="width:${f.pct}%"></i></span> <span style="color:var(--dim);font-size:10px">${plabel}</span></td>
+      <td>6 Mbps</td><td style="text-align:right;white-space:nowrap">${act}</td></tr>`;
+  }).join('');
+  tb.querySelectorAll('.abort').forEach(b=>b.onclick=()=>{queue[b.dataset.i].state="FAILED";renderQueue();});
+  tb.querySelectorAll('.rm').forEach(b=>b.onclick=()=>{queue.splice(b.dataset.i,1);renderQueue();});
+  document.getElementById('batchCount').textContent = `${c.COMPLETE} / ${c.ALL} files`;
+}
+// start/stop
+document.getElementById('startBtn').onclick=function(){
+  running=!running;
+  if(running){
+    this.className="btn red"; this.innerHTML="&#9632; STOP";
+    engState.textContent="ENGINE ACTIVE"; engState.className="eng-state";
+    footState.textContent="ENGINE ACTIVE"; footState.className="fstate on";
+    let started=false;
+    queue.forEach((f,i)=>{ if(f.state=="PENDING" && !started){ f.state="ENCODING"; started=true; } });
+    // match video: up to 3 concurrent encodes
+    let enc=queue.filter(f=>f.state=="ENCODING").length;
+    for(const f of queue){ if(enc>=3)break; if(f.state=="PENDING"){f.state="ENCODING";enc++;} }
+    nodeBadge.style.display="inline-block";
+    const cur=queue.find(f=>f.state=="ENCODING");
+    if(cur){curFile.textContent=cur.name; target.textContent=cur.out.slice(0,44)+"\u2026";}
+    timer=setInterval(tick,1000);
+  } else {
+    this.className="btn green"; this.innerHTML="&#9658; START";
+    engState.textContent="ENGINE PAUSED"; engState.className="eng-state paused";
+    footState.textContent="ENGINE PAUSED"; footState.className="fstate";
+    nodeBadge.style.display="none";
+    clearInterval(timer);
+  }
+  renderQueue();
+};
+function tick(){
+  secs++;
+  const h=String(Math.floor(secs/3600)).padStart(2,'0'),m=String(Math.floor(secs/60)%60).padStart(2,'0'),s=String(secs%60).padStart(2,'0');
+  elapsed.textContent=`${h}:${m}:${s}`;
+  let done=0;
+  queue.forEach(f=>{
+    if(f.state=="ENCODING"){
+      f.pct=Math.min(100,f.pct+Math.ceil(Math.random()*4));
+      if(f.pct>=100){f.state="COMPLETE";done++;
+        const nx=queue.find(x=>x.state=="PENDING"); if(nx)nx.state="ENCODING";
+        addCompleted(f);
+      }
+    }
+  });
+  const encs=queue.filter(f=>f.state=="ENCODING");
+  if(encs.length){
+    const cur=encs[0];
+    curFile.textContent=cur.name; target.textContent=cur.out.slice(0,44)+"\u2026";
+    pct.textContent=cur.pct+"%"; fileBar.style.width=cur.pct+"%";
+    encsize.textContent=(cur.pct*1.245).toFixed(1)+" MB / 124.5 MB";
+    eta.textContent=Math.max(1,Math.round((100-cur.pct)/3.5))+"s remaining";
+    cpu.textContent=tCpu.textContent=(12+Math.floor(Math.random()*6))+"%"; tCpuBar.style.width=cpu.textContent;
+    gpu.textContent=tGpu.textContent=(88+Math.floor(Math.random()*10))+"%"; tGpuBar.style.width=gpu.textContent;
+    ram.textContent=(16.5+Math.random()).toFixed(1)+" GB"; tRam.textContent=ram.textContent+" (21%)"; tRamBar.style.width="21%";
+  } else {
+    startBtn.click(); curFile.textContent="No Active Tasks in Batch Queue"; pct.textContent="0%"; fileBar.style.width="0%";
+  }
+  const c=counts();
+  batchPct.textContent=(c.ALL?Math.round(c.COMPLETE/c.ALL*100):0)+"%";
+  batchBar.style.width=batchPct.textContent;
+  renderQueue();
+}
+// completed table
+function addCompleted(f){
+  completedRows.unshift([f.out.split("\\").pop(),"H.265 (Gyroflow)","00:00:20",(100+Math.random()*180).toFixed(1)+" MB"]);
+  renderCompleted();
+  stTotal.textContent=265+completedRows.length-7;
+}
+function renderCompleted(){
+  const q=(document.getElementById('cSearch').value||"").toLowerCase();
+  const rows=completedRows.filter(r=>r[0].toLowerCase().includes(q));
+  cbody.innerHTML=rows.map(r=>`<tr><td><span class="pill done">&#10003; SUCCESS</span></td>
+    <td>&#127916; ${r[0]}</td><td><span class="tag">${r[1]}</span></td><td>${r[2]}</td><td>${r[3]}</td>
+    <td style="text-align:right;color:var(--muted)">&#128193;</td></tr>`).join('');
+  cFoot.textContent=`SHOWING ${rows.length+258} OF ${rows.length+258} ASSETS`;
+}
+document.getElementById('cSearch').oninput=renderCompleted;
+renderQueue(); renderCompleted();
+// screenshot/test hooks
+if(location.hash==="#modal") ov.classList.add('show');
+if(location.hash==="#queued"){ document.getElementById('mGo').click(); }
+if(location.hash==="#run"){ document.getElementById('mGo').click(); document.getElementById('startBtn').click(); secs=11; queue[0].pct=67; queue[1].pct=52; queue[2].pct=72; elapsed.textContent="00:00:11"; const cur=queue[0]; pct.textContent="67%"; fileBar.style.width="67%"; encsize.textContent="83.4 MB / 124.5 MB"; eta.textContent="19s remaining"; batchBar.style.width="31%"; batchPct.textContent="31%"; cpu.textContent=tCpu.textContent="15%"; tCpuBar.style.width="15%"; gpu.textContent=tGpu.textContent="94%"; tGpuBar.style.width="94%"; ram.textContent="17.1 GB"; tRam.textContent="17.1 GB (21%)"; tRamBar.style.width="21%"; clearInterval(timer); renderQueue(); }
+if(location.hash==="#completed"){ document.querySelectorAll('nav button')[1].click(); }
+</script>
+</body>
+</html>
