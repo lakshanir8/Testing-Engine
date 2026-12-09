@@ -49,20 +49,57 @@ jobs:
             }
           }
 
-      - name: Silent-install SmartCutHD Pro to temp
+      - name: Elevation check
         shell: pwsh
         run: |
-          $dst = "$env:RUNNER_TEMP\sc"
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup.exe" -ArgumentList "/S /D=$dst" -PassThru
-          if (-not $p.WaitForExit(240000)) { "installer did not finish in 240s, killing"; $p.Kill() }
+          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+          "user: " + $id.Name
+          $p = New-Object Security.Principal.WindowsPrincipal($id)
+          "is admin: " + $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+      - name: Silent-install SmartCutHD Pro to temp (Inno flags + log)
+        shell: pwsh
+        run: |
+          $dst = "C:\SmartCutHD-Probe"
+          $log = "$env:RUNNER_TEMP\install.log"
+          $args = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dst`" /LOG=`"$log`""
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup.exe" -ArgumentList $args -PassThru
+          $finished = $p.WaitForExit(300000)
+          if (-not $finished) {
+            "installer still running at 300s - snapshot before kill:"
+            Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Name, MainWindowTitle | Format-Table -AutoSize | Out-String
+            tasklist | Select-Object -First 30
+            $p.Kill(); "killed"
+          }
           "installer exit: " + $p.ExitCode
-          if (Test-Path $dst) { "installed to $dst" } else { "silent install produced no dir - will try 7z unpack"; & "C:\Program Files\7-Zip\7z.exe" x "$env:RUNNER_TEMP\dl\setup.exe" "-o$dst" -y | Select-Object -Last 3 }
+          if (Test-Path $log) { "== install.log tail:"; Get-Content $log -Tail 15 }
+          if (Test-Path $dst) { "installed to $dst"; $env:PROBE_DST = $dst }
+          else {
+            "no dir at $dst - checking default locations:"
+            $cands = @("C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*","C:\SmartCut*")
+            foreach ($c in $cands) { Get-Item $c -ErrorAction SilentlyContinue | ForEach-Object { "FOUND: " + $_.FullName } }
+          }
+
+      - name: Fallback unpack with innounp (if install produced nothing)
+        shell: pwsh
+        run: |
+          $dst = "C:\SmartCutHD-Probe"
+          if (Test-Path $dst) { "install dir exists, fallback skipped"; exit 0 }
+          $found = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue)
+          if ($found) { "default-path install found, fallback skipped"; exit 0 }
+          curl.exe -sSL -o "$env:RUNNER_TEMP\innounp.zip" "https://www.rathlev-home.de/tools/download/innounp-2.zip"
+          if (-not (Test-Path "$env:RUNNER_TEMP\innounp.zip")) { "innounp download failed"; exit 0 }
+          Expand-Archive -Force "$env:RUNNER_TEMP\innounp.zip" "$env:RUNNER_TEMP\innounp"
+          $iu = Get-ChildItem -Recurse "$env:RUNNER_TEMP\innounp" -Filter innounp.exe | Select-Object -First 1
+          & $iu.FullName -x -m -d"C:\SmartCutHD-Probe" "$env:RUNNER_TEMP\dl\setup.exe" | Select-Object -First 12
+          if (Test-Path $dst) { "innounp unpacked to $dst" } else { "innounp produced nothing" }
 
       - name: Inspect installed tree (names, sizes, versions)
         shell: pwsh
         run: |
-          $dst = "$env:RUNNER_TEMP\sc"
-          if (-not (Test-Path $dst)) { "no install dir, skipped"; exit 0 }
+          $dst = @("C:\SmartCutHD-Probe") + @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dst) { "no install dir, skipped"; exit 0 }
+          "install dir: $dst"
           Get-ChildItem -Recurse $dst -File |
             Where-Object { $_.Name -notmatch 'licen|activat|dongle|eeprom' } |
             Select-Object @{n='rel';e={$_.FullName.Replace($dst,'')}}, Length,
@@ -72,8 +109,9 @@ jobs:
       - name: Probe proxy/stabilise codec stack
         shell: pwsh
         run: |
-          $dst = "$env:RUNNER_TEMP\sc"
-          if (-not (Test-Path $dst)) { "no install dir, skipped"; exit 0 }
+          $dst = @("C:\SmartCutHD-Probe") + @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dst) { "no install dir, skipped"; exit 0 }
+          "install dir: $dst"
           $hits = Get-ChildItem -Recurse $dst -File | Where-Object { $_.Name -match 'ffmpeg|ffprobe|gyro|vidstab|vid.stab|proxy|stab|x264|x265|nvenc' -and $_.Name -notmatch 'licen|activat|dongle|eeprom' }
           "== codec/proxy related files:"; $hits | Select-Object @{n='rel';e={$_.FullName.Replace($dst,'')}}, Length | Format-Table -AutoSize | Out-String -Width 200
           foreach ($f in ($hits | Where-Object { $_.Extension -eq '.exe' })) {
@@ -93,8 +131,9 @@ jobs:
       - name: Run check on proxy tool
         shell: pwsh
         run: |
-          $dst = "$env:RUNNER_TEMP\sc"
-          if (-not (Test-Path $dst)) { "no install dir, skipped"; exit 0 }
+          $dst = @("C:\SmartCutHD-Probe") + @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dst) { "no install dir, skipped"; exit 0 }
+          "install dir: $dst"
           $tool = Get-ChildItem -Recurse $dst -Include *Proxy*.exe,ProxyCreator*.exe -File | Select-Object -First 1
           if (-not $tool) { "no proxy tool exe found"; exit 0 }
           "== launching " + $tool.Name + " (30s cap, no input)"
@@ -106,5 +145,5 @@ jobs:
         if: ${{ always() }}
         shell: pwsh
         run: |
-          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\dl","$env:RUNNER_TEMP\zipx","$env:RUNNER_TEMP\sc" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\dl","$env:RUNNER_TEMP\zipx","C:\SmartCutHD-Probe","C:\Program Files\SmartCut HD","C:\Program Files (x86)\SmartCut HD" -ErrorAction SilentlyContinue
           "cleaned"
