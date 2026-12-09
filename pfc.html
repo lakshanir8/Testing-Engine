@@ -200,21 +200,10 @@ select{background:var(--panel2);color:var(--text);border:1px solid var(--border)
     </footer>
   </div>
 
-  <!-- COMPLETED VIEW -->
+  <!-- COMPLETED VIEW: parked - only appears after 0:44 in the source video -->
   <div class="view" id="v-completed">
     <div class="chead"><h2>Completed</h2><p>PROCESSED ASSET HISTORY</p></div>
-    <div class="stats">
-      <div class="stat"><div class="sl">TOTAL FINISHED</div><div class="sv" id="stTotal">265</div></div>
-      <div class="stat"><div class="sl">STORAGE SAVED</div><div class="sv green">17.9 GB</div></div>
-      <div class="stat"><div class="sl">SUCCESS RATE</div><div class="sv blue">100%</div></div>
-      <div class="stat report">&#11015;<br>EXPORT REPORT</div>
-    </div>
-    <div class="searchrow"><input id="cSearch" placeholder="SEARCH COMPLETED FILES..."><select><option>ALL CODECS</option><option>H264_NVENC</option><option>H.265 (Gyroflow)</option><option>Dual (VidStab + Proxy)</option></select></div>
-    <table>
-      <thead><tr><th>STATUS</th><th>FILENAME</th><th>CODEC</th><th>DURATION</th><th>SIZE</th><th style="text-align:right">ACTIONS</th></tr></thead>
-      <tbody id="cbody"></tbody>
-    </table>
-    <div class="foot-note" id="cFoot">SHOWING 265 OF 265 ASSETS</div>
+    <div class="placeholder">&#10003;<br>Parked: this screen only appears after 0:44 in the source video,<br>outside the current parity scope (0:00-0:44).</div>
   </div>
 
   <!-- SETTINGS VIEW (not shown in source video) -->
@@ -250,15 +239,6 @@ const demoFiles = [
   {name:"Sony a7sIII 1080p 70mm.MP4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\Sony a7sIII 1080p 70mm_Stabilized.MP4", pct:0},
   {name:"Sony RX100VII.MP4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\Sony RX100VII_Stabilized.MP4", pct:0},
   {name:"Train Crossing.mp4", out:"F:\\Stabilize & Gyro Flow Demo Clips\\Train Crossing_Stabilized.mp4", pct:0},
-];
-const completedRows = [
-  ["Train Crossing_Stabilized.mp4","H264_NVENC","00:01:05","48.7 MB"],
-  ["GoPro Hero 6_Stabilized.MP4","H.265 (Gyroflow)","00:00:34","276.1 MB"],
-  ["Sony RX100VII_Stabilized.MP4","H.265 (Gyroflow)","00:00:10","136.9 MB"],
-  ["Sony a7sIII 1080p 70mm_Stabilized.MP4","H.265 (Gyroflow)","00:00:18","115.7 MB"],
-  ["GoPro Hero 10_Stabilized.MP4","H.265 (Gyroflow)","00:00:23","126.4 MB"],
-  ["Sony a7sIII 1080p 28mm_Stabilized.MP4","H.265 (Gyroflow)","00:00:14","91.5 MB"],
-  ["00013_Stabilized.MTS.mvf","Dual (VidStab + Proxy)","00:00:45","313.6 MB"],
 ];
 let queue = [], running = false, timer = null, secs = 0, filter = "ALL";
 
@@ -356,7 +336,6 @@ function tick(){
       f.pct=Math.min(100,f.pct+Math.ceil(Math.random()*4));
       if(f.pct>=100){f.state="COMPLETE";done++;
         const nx=queue.find(x=>x.state=="PENDING"); if(nx)nx.state="ENCODING";
-        addCompleted(f);
       }
     }
   });
@@ -378,26 +357,12 @@ function tick(){
   batchBar.style.width=batchPct.textContent;
   renderQueue();
 }
-// completed table
-function addCompleted(f){
-  completedRows.unshift([f.out.split("\\").pop(),"H.265 (Gyroflow)","00:00:20",(100+Math.random()*180).toFixed(1)+" MB"]);
-  renderCompleted();
-  stTotal.textContent=265+completedRows.length-7;
-}
-function renderCompleted(){
-  const q=(document.getElementById('cSearch').value||"").toLowerCase();
-  const rows=completedRows.filter(r=>r[0].toLowerCase().includes(q));
-  cbody.innerHTML=rows.map(r=>`<tr><td><span class="pill done">&#10003; SUCCESS</span></td>
-    <td>&#127916; ${r[0]}</td><td><span class="tag">${r[1]}</span></td><td>${r[2]}</td><td>${r[3]}</td>
-    <td style="text-align:right;color:var(--muted)">&#128193;</td></tr>`).join('');
-  cFoot.textContent=`SHOWING ${rows.length+258} OF ${rows.length+258} ASSETS`;
-}
-document.getElementById('cSearch').oninput=renderCompleted;
-renderQueue(); renderCompleted();
+renderQueue();
 // screenshot/test hooks
 if(location.hash==="#modal") ov.classList.add('show');
 if(location.hash==="#queued"){ document.getElementById('mGo').click(); }
-if(location.hash==="#run"){ document.getElementById('mGo').click(); document.getElementById('startBtn').click(); secs=11; queue[0].pct=67; queue[1].pct=52; queue[2].pct=72; elapsed.textContent="00:00:11"; const cur=queue[0]; pct.textContent="67%"; fileBar.style.width="67%"; encsize.textContent="83.4 MB / 124.5 MB"; eta.textContent="19s remaining"; batchBar.style.width="31%"; batchPct.textContent="31%"; cpu.textContent=tCpu.textContent="15%"; tCpuBar.style.width="15%"; gpu.textContent=tGpu.textContent="94%"; tGpuBar.style.width="94%"; ram.textContent="17.1 GB"; tRam.textContent="17.1 GB (21%)"; tRamBar.style.width="21%"; clearInterval(timer); renderQueue(); }
+// values match the 0:43.5 frame of the source video (last in-scope frame)
+if(location.hash==="#run"){ document.getElementById('mGo').click(); document.getElementById('startBtn').click(); secs=4; queue[0].pct=56; queue[1].pct=35; queue[2].pct=55; elapsed.textContent="00:00:04"; const cur=queue[0]; pct.textContent="56%"; fileBar.style.width="56%"; encsize.textContent="69.7 MB / 124.5 MB"; eta.textContent="25s remaining"; batchBar.style.width="24%"; batchPct.textContent="24%"; cpu.textContent=tCpu.textContent="46%"; tCpuBar.style.width="46%"; gpu.textContent=tGpu.textContent="94%"; tGpuBar.style.width="94%"; ram.textContent="16.6 GB"; tRam.textContent="16.6 GB (21%)"; tRamBar.style.width="21%"; clearInterval(timer); renderQueue(); }
 if(location.hash==="#completed"){ document.querySelectorAll('nav button')[1].click(); }
 </script>
 </body>
