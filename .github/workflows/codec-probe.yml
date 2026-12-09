@@ -52,12 +52,18 @@ jobs:
         run: |
           $dst = "C:\SmartCutHD-Probe"
           $def = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue)
-          if ((Test-Path $dst) -or $found) { "install present, fallback skipped"; exit 0 }
+          if (Test-Path $dst) { "install present, fallback skipped"; exit 0 }
           if ($def) { "default-path install found, fallback skipped"; exit 0 }
           curl.exe -sSL -o "$env:RUNNER_TEMP\innounp.zip" "https://www.rathlev-home.de/tools/download/innounp-2.zip"
           Expand-Archive -Force "$env:RUNNER_TEMP\innounp.zip" "$env:RUNNER_TEMP\innounp"
           $iu = Get-ChildItem -Recurse "$env:RUNNER_TEMP\innounp" -Filter innounp.exe | Select-Object -First 1
-          & $iu.FullName -x -m -d"C:\SmartCutHD-Probe" "$env:RUNNER_TEMP\dl\setup-full.exe" | Select-Object -First 8
+          & $iu.FullName -x -m -d"C:\SmartCutHD-Probe" "$env:RUNNER_TEMP\dl\setup-full.exe" *> "$env:RUNNER_TEMP\innounp.log"
+          $lines = Get-Content "$env:RUNNER_TEMP\innounp.log"
+          "innounp output lines: " + $lines.Count
+          $lines | Select-Object -First 5
+          "..."
+          $lines | Select-Object -Last 5
+          "extracted count: " + (($lines | Select-String -Pattern ' - extracted$').Count)
           if (Test-Path $dst) { "innounp unpacked to $dst" } else { "innounp produced nothing" }
 
       - name: Locate ProxyFileCreation.exe + tree overview
@@ -69,6 +75,10 @@ jobs:
           foreach ($r in $roots) {
             "== root: $r"
             Get-ChildItem $r -Directory | ForEach-Object { "  [dir] " + $_.Name }
+          }
+          "== FULL PAYLOAD LISTING (path, bytes):"
+          foreach ($r in $roots) {
+            Get-ChildItem -Recurse $r -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($r,'') + "  (" + $_.Length + ")" }
           }
           $proxy = Get-ChildItem -Recurse $roots -Filter "ProxyFileCreation.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($proxy) {
