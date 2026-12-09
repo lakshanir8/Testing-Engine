@@ -3,7 +3,8 @@ param(
   [string]$LogPath,
   [string]$ShotsDir,
   [string]$Phase = 'p1',
-  [int]$CapSeconds = 720
+  [int]$CapSeconds = 720,
+  [string]$ResultFile = ''
 )
 $sig = @'
 using System;
@@ -66,9 +67,11 @@ $argLine = '/VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $L
 $proc = Start-Process -FilePath $Installer -ArgumentList $argLine -PassThru
 $seen = @{}
 $elapsed = 0
+$script:licencePromptSeen = $false
 while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
   Start-Sleep -Seconds 12; $elapsed += 12
-  foreach ($w in (Get-TopWindows)) {
+  $tops = Get-TopWindows
+  foreach ($w in $tops) {
     if ($w.Title -eq '' -or $w.Title -eq 'Program Manager') { continue }
     $key = $w.Handle.ToInt64()
     if (-not $seen.ContainsKey($key)) {
@@ -81,7 +84,7 @@ while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
       if ($w.Class -match '#32770' -or $w.Title -match 'Setup|Install|Error|SmartCut') { Take-Shot $w.Title }
       $allText = ($ctls -join ' ')
       if ($allText -match 'licen[cs]e|activat|serial|dongle|product key|register') {
-        "   -> LICENCE/ACTIVATION-LOOKING PROMPT - NOT answering; leaving it open and stopping the install"
+        "   -> LICENCE/ACTIVATION-LOOKING PROMPT - NOT answering; screenshot taken, stopping the install"
         Take-Shot ($w.Title + '_LICENCEPROMPT')
         $script:licencePromptSeen = $true
         break
@@ -92,8 +95,33 @@ while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
       }
     }
   }
+  if (($elapsed % 60) -eq 0) {
+    $script:shotN++
+    Take-Shot 'heartbeat-desktop'
+    "-- heartbeat ${elapsed}s; visible top windows:"
+    foreach ($w in $tops) { if ($w.Title -ne '' -and $w.Title -ne 'Program Manager') { "   win: [$($w.Class)] $($w.Title)" } }
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'setup|install|inno|unins|SmartCut|tmp' } | ForEach-Object { "   proc: $($_.Name) id=$($_.Id) cpu=$([math]::Round($_.CPU,1))s" }
+  }
 }
-if ($script:licencePromptSeen) { "stopped at licence/activation prompt; killing installer"; if (-not $proc.HasExited) { $proc.Kill() } }
+if ($script:licencePromptSeen) { "RESULT: stopped at licence/activation prompt" }
 if ($proc.HasExited) { "installer exited after ~$elapsed s, exit code: " + $proc.ExitCode }
-else { "installer still running at $elapsed s cap - killing"; $proc.Kill() }
+else { "installer still running at $elapsed s cap - killing process tree"; & taskkill /PID $proc.Id /T /F 2>&1 | ForEach-Object { "   taskkill: $_" } }
+# tree kill on every exit path so no child holds this step's stdout open
+if (-not $proc.HasExited) { try { & taskkill /PID $proc.Id /T /F 2>&1 | Out-Null } catch {} }
+Start-Sleep -Seconds 2
 if (Test-Path $LogPath) { "== install.log tail:"; Get-Content $LogPath -Tail 20 }
+
+$procExited = $false; $exitCode = ''
+try { $procExited = [bool]$proc.HasExited; if ($procExited) { $exitCode = [string]$proc.ExitCode } } catch {}
+$installOk = ($procExited -and ($exitCode -eq '0') -and (-not $script:licencePromptSeen))
+"RESULT install_ok=$installOk licence_stop=$($script:licencePromptSeen) proc_exited=$procExited exit_code=$exitCode elapsed=$elapsed"
+if ($ResultFile -ne '') {
+  $lines = @(
+    "install_ok=$($installOk.ToString().ToLower())",
+    "licence_stop=$($script:licencePromptSeen.ToString().ToLower())",
+    "proc_exited=$($procExited.ToString().ToLower())",
+    "exit_code=$exitCode",
+    "elapsed=$elapsed"
+  )
+  $lines | Out-File $ResultFile -Encoding utf8
+}

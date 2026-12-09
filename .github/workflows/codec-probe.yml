@@ -1,11 +1,11 @@
 name: codec-probe
-# One approved run: install 9.3.0 full, capture what the silent install waits on, answer default,
-# update with 9.5.0-24870, then diff disk + background wiring (services, tasks, startup, ports, processes).
-# Static/observe only. No licence bypass. Downloads live in temp and are deleted. No commits.
+# Run 8 (approved, user Telegram via Main 00:22): install 9.3.0 fully to X:, upload evidence
+# immediately, then 9.5.0 update over it, upload again, then wiring diffs + phone-home host scan.
+# Observe only. Stop at any licence/activation prompt (never answered). Downloads deleted. No commits.
 on:
   push:
     branches: [v1.0-test]
-    paths: ['.github/workflows/codec-probe.yml']
+    paths: ['.github/workflows/codec-probe.yml', 'probe/watch-install.ps1']
 
 concurrency:
   group: codec-probe-${{ github.ref }}
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 150
     steps:
       - name: Checkout (for probe/watch-install.ps1)
         uses: actions/checkout@v4
@@ -51,31 +51,95 @@ jobs:
           subst
 
       - name: Install 9.3.0 with window watch + default-answer
+        id: install93
         shell: pwsh
+        timeout-minutes: 32
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 900
-          "== install dirs after 9.3.0:"
-          Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
-          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { "UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName + " | " + (Get-ItemProperty $_.PSPath).InstallLocation }
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 1500 -ResultFile "$env:RUNNER_TEMP\res-93.txt" *> "$env:RUNNER_TEMP\watch-93.txt"
+          Get-Content "$env:RUNNER_TEMP\watch-93.txt"
+          $res = @{}
+          if (Test-Path "$env:RUNNER_TEMP\res-93.txt") { Get-Content "$env:RUNNER_TEMP\res-93.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
+          "install_ok=" + $res['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "licence_stop=" + $res['licence_stop'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "parsed result: " + ($res.GetEnumerator() | ForEach-Object { $_.Key + '=' + $_.Value } | Out-String)
+          $info = @()
+          $info += "== install dirs after 9.3.0:"
+          Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { $info += $_.FullName }
+          $info += "== uninstall registry entries:"
+          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { $info += ("UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName + " | " + (Get-ItemProperty $_.PSPath).InstallLocation) }
+          $info | Out-File "$env:RUNNER_TEMP\snap\after-93-info.txt" -Encoding utf8
+          $info
 
       - name: Snapshot 9.3.0 installed tree
+        if: ${{ always() }}
         shell: pwsh
         run: |
           $root = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
           if (-not $root) { "no install dir, skipped"; exit 0 }
           "install root: $root"
-          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length } | Out-File "$env:RUNNER_TEMP\snap\tree-93.txt" -Encoding utf8
-          "tree lines: " + (Get-Content "$env:RUNNER_TEMP\snap\tree-93.txt").Count
+          $b = "$env:RUNNER_TEMP\snap"; New-Item -ItemType Directory -Force $b | Out-Null
+          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length } | Out-File "$b\tree-93.txt" -Encoding utf8
+          "tree lines: " + (Get-Content "$b\tree-93.txt").Count
+
+      - name: Upload stage-1 evidence (9.3.0 install)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage1-install-93
+          path: |
+            ${{ runner.temp }}\shots
+            ${{ runner.temp }}\watch-93.txt
+            ${{ runner.temp }}\install-93.log
+            ${{ runner.temp }}\res-93.txt
+            ${{ runner.temp }}\snap\after-93-info.txt
+            ${{ runner.temp }}\snap\tree-93.txt
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Update with 9.5.0 (same watch + default-answer)
+        id: update95
+        if: ${{ steps.install93.outputs.install_ok == 'true' }}
+        shell: pwsh
+        timeout-minutes: 32
+        run: |
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 1500 -ResultFile "$env:RUNNER_TEMP\res-95.txt" *> "$env:RUNNER_TEMP\watch-95.txt"
+          Get-Content "$env:RUNNER_TEMP\watch-95.txt"
+          $res = @{}
+          if (Test-Path "$env:RUNNER_TEMP\res-95.txt") { Get-Content "$env:RUNNER_TEMP\res-95.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
+          "update_ok=" + $res['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "update_licence_stop=" + $res['licence_stop'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "parsed result: " + ($res.GetEnumerator() | ForEach-Object { $_.Key + '=' + $_.Value } | Out-String)
+
+      - name: Snapshot tree after 9.5.0 update
+        if: ${{ always() }}
         shell: pwsh
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 900
+          $root = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
+          if (-not $root) { "no install dir after update, skipped"; exit 0 }
+          "install root: $root"
+          $b = "$env:RUNNER_TEMP\snap"; New-Item -ItemType Directory -Force $b | Out-Null
+          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length } | Out-File "$b\tree-95.txt" -Encoding utf8
+          "tree lines: " + (Get-Content "$b\tree-95.txt").Count
+
+      - name: Upload stage-2 evidence (9.5.0 update)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage2-update-95
+          path: |
+            ${{ runner.temp }}\shots
+            ${{ runner.temp }}\watch-95.txt
+            ${{ runner.temp }}\install-95.log
+            ${{ runner.temp }}\res-95.txt
+            ${{ runner.temp }}\snap\tree-95.txt
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Post-update snapshots + wiring diffs
+        if: ${{ always() }}
         shell: pwsh
         run: |
-          $b = "$env:RUNNER_TEMP\snap"
+          $b = "$env:RUNNER_TEMP\snap"; New-Item -ItemType Directory -Force $b | Out-Null
           Get-Service | Select-Object Name, DisplayName, Status, StartType, BinaryPathName | Export-Csv "$b\svc-after.csv" -NoTypeInformation
           Get-ScheduledTask | Select-Object TaskName, TaskPath, State | Export-Csv "$b\task-after.csv" -NoTypeInformation
           $runKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')
@@ -83,57 +147,64 @@ jobs:
           $rk | Out-File "$b\run-after.txt"
           Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress, LocalPort, OwningProcess, @{n='Proc';e={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name}} | Sort-Object LocalPort | Export-Csv "$b\ports-after.csv" -NoTypeInformation
           Get-Process | Select-Object Name, Id, Path | Export-Csv "$b\proc-after.csv" -NoTypeInformation
-          "== SERVICES added or changed:"
+          $out = New-Object System.Collections.ArrayList
+          [void]$out.Add("== SERVICES added or changed:")
           $sb = Import-Csv "$b\svc-before.csv"; $sa = Import-Csv "$b\svc-after.csv"
-          Compare-Object $sb $sa -Property Name, Status, StartType | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200
-          "== SmartCut/Monarch-related services:"
-          $sa | Where-Object { $_.Name -match 'smart|monarch|zinnia' -or $_.DisplayName -match 'smart|monarch|zinnia' -or $_.BinaryPathName -match 'SmartCut|Monarch' } | Format-Table Name, Status, StartType, BinaryPathName -AutoSize | Out-String -Width 250
-          "== SCHEDULED TASKS added:"
+          [void]$out.Add((Compare-Object $sb $sa -Property Name, Status, StartType | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200))
+          [void]$out.Add("== SmartCut/Monarch-related services:")
+          [void]$out.Add(($sa | Where-Object { $_.Name -match 'smart|monarch|zinnia' -or $_.DisplayName -match 'smart|monarch|zinnia' -or $_.BinaryPathName -match 'SmartCut|Monarch' } | Format-Table Name, Status, StartType, BinaryPathName -AutoSize | Out-String -Width 250))
+          [void]$out.Add("== SCHEDULED TASKS added:")
           $tb = Import-Csv "$b\task-before.csv"; $ta = Import-Csv "$b\task-after.csv"
-          Compare-Object $tb $ta -Property TaskName, TaskPath | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table TaskName, TaskPath -AutoSize | Out-String -Width 200
-          "== RUN KEYS added:"
+          [void]$out.Add((Compare-Object $tb $ta -Property TaskName, TaskPath | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table TaskName, TaskPath -AutoSize | Out-String -Width 200))
+          [void]$out.Add("== RUN KEYS added:")
           $rb = Get-Content "$b\run-before.txt"; $ra = Get-Content "$b\run-after.txt"
-          Compare-Object $rb $ra | Where-Object SideIndicator -eq '=>' | Select-Object -First 20 | ForEach-Object InputObject
-          "== LISTENING PORTS added:"
+          [void]$out.Add((Compare-Object $rb $ra | Where-Object SideIndicator -eq '=>' | Select-Object -First 20 | ForEach-Object InputObject | Out-String))
+          [void]$out.Add("== LISTENING PORTS added:")
           $pb = Import-Csv "$b\ports-before.csv"; $pa = Import-Csv "$b\ports-after.csv"
-          Compare-Object $pb $pa -Property LocalPort, Proc | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 200
-          "== PROCESSES added (still running at end):"
+          [void]$out.Add((Compare-Object $pb $pa -Property LocalPort, Proc | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 200))
+          [void]$out.Add("== PROCESSES added (still running at end):")
           $pb2 = Import-Csv "$b\proc-before.csv"; $pa2 = Import-Csv "$b\proc-after.csv"
-          Compare-Object $pb2 $pa2 -Property Name | Where-Object SideIndicator -eq '=>' | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200
-          "== SmartCut-related running processes:"
-          $pa2 | Where-Object { $_.Path -match 'SmartCut|Monarch' -or $_.Name -match 'smart|monarch' } | Format-Table Name, Path -AutoSize | Out-String -Width 250
+          [void]$out.Add((Compare-Object $pb2 $pa2 -Property Name | Where-Object SideIndicator -eq '=>' | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200))
+          [void]$out.Add("== SmartCut-related running processes:")
+          [void]$out.Add(($pa2 | Where-Object { $_.Path -match 'SmartCut|Monarch' -or $_.Name -match 'smart|monarch' } | Format-Table Name, Path -AutoSize | Out-String -Width 250))
+          $out | Out-File "$b\diffs.txt" -Encoding utf8
+          Get-Content "$b\diffs.txt"
 
       - name: Tree diff 9.3.0 vs updated
+        if: ${{ always() }}
         shell: pwsh
         run: |
           $b = "$env:RUNNER_TEMP\snap"
           if (-not (Test-Path "$b\tree-93.txt")) { "no 9.3.0 tree snapshot, skipped"; exit 0 }
-          $root = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
-          if (-not $root) { "no install dir after update, skipped"; exit 0 }
-          "install root: $root"
-          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length } | Out-File "$b\tree-95.txt" -Encoding utf8
+          if (-not (Test-Path "$b\tree-95.txt")) { "no post-update tree snapshot, skipped"; exit 0 }
+          $out = New-Object System.Collections.ArrayList
           $t93 = Get-Content "$b\tree-93.txt"; $t95 = Get-Content "$b\tree-95.txt"
-          "files 9.3.0: " + $t93.Count + " ; after update: " + $t95.Count
+          [void]$out.Add("files 9.3.0: " + $t93.Count + " ; after update: " + $t95.Count)
           $paths93 = $t93 | ForEach-Object { ($_ -split '\|')[0] }
           $paths95 = $t95 | ForEach-Object { ($_ -split '\|')[0] }
-          "== ADDED by update (count + first 40):"
+          [void]$out.Add("== ADDED by update (count + first 40):")
           $added = Compare-Object $paths93 $paths95 | Where-Object SideIndicator -eq '=>' | ForEach-Object InputObject
-          $added.Count; $added | Select-Object -First 40
-          "== REMOVED by update (count + first 40):"
+          [void]$out.Add($added.Count); $added | Select-Object -First 40 | ForEach-Object { [void]$out.Add($_) }
+          [void]$out.Add("== REMOVED by update (count + first 40):")
           $removed = Compare-Object $paths93 $paths95 | Where-Object SideIndicator -eq '<=' | ForEach-Object InputObject
-          $removed.Count; $removed | Select-Object -First 40
+          [void]$out.Add($removed.Count); $removed | Select-Object -First 40 | ForEach-Object { [void]$out.Add($_) }
           $h93 = @{}; $t93 | ForEach-Object { $p = $_ -split '\|'; $h93[$p[0]] = $p[1] }
           $h95 = @{}; $t95 | ForEach-Object { $p = $_ -split '\|'; $h95[$p[0]] = $p[1] }
           $changed = 0; $shown = 0
-          foreach ($k in $h93.Keys) { if ($h95.ContainsKey($k) -and $h93[$k] -ne $h95[$k]) { $changed++; if ($shown -lt 40) { "$k  $($h93[$k]) -> $($h95[$k])"; $shown++ } } }
-          "size-changed total: $changed"
+          foreach ($k in $h93.Keys) { if ($h95.ContainsKey($k) -and $h93[$k] -ne $h95[$k]) { $changed++; if ($shown -lt 40) { [void]$out.Add("$k  $($h93[$k]) -> $($h95[$k])"); $shown++ } } }
+          [void]$out.Add("size-changed total: $changed")
+          $out | Out-File "$b\tree-diff.txt" -Encoding utf8
+          Get-Content "$b\tree-diff.txt"
 
       - name: Phone-home surface scan (hosts only)
+        if: ${{ always() }}
         shell: pwsh
         run: |
           $root = @(Get-Item "X:\SmartCut*","C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
           if (-not $root) { "no install dir, skipped"; exit 0 }
-          "scanning small executables under $root for embedded URLs (host names only):"
+          $b = "$env:RUNNER_TEMP\snap"; New-Item -ItemType Directory -Force $b | Out-Null
+          $out = New-Object System.Collections.ArrayList
+          [void]$out.Add("scanning executables/dlls under $root for embedded URLs (host names only):")
           $hosts = @{}
           Get-ChildItem -Recurse $root -Include *.exe,*.dll -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 40000000 } | ForEach-Object {
             $bytes = [System.IO.File]::ReadAllBytes($_.FullName)
@@ -142,15 +213,17 @@ jobs:
               $hosts[$m.Groups[1].Value.ToLower()] = $true
             }
           }
-          "distinct hosts found in binaries:"
-          $hosts.Keys | Sort-Object
+          [void]$out.Add("distinct hosts found in binaries:")
+          $hosts.Keys | Sort-Object | ForEach-Object { [void]$out.Add($_) }
+          $out | Out-File "$b\phone-home.txt" -Encoding utf8
+          Get-Content "$b\phone-home.txt"
 
-      - name: Upload hang-dialog screenshots
+      - name: Upload stage-3 evidence (diffs + phone-home)
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: setup-dialog-shots
-          path: ${{ runner.temp }}\shots
+          name: stage3-diffs
+          path: ${{ runner.temp }}\snap
           if-no-files-found: ignore
           retention-days: 1
 
