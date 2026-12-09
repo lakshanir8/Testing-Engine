@@ -1,6 +1,7 @@
 name: codec-probe
-# One approved run: full SmartCutHDPro 9.3.0 installer. Temp-only downloads, deleted at end.
-# Nothing committed, no artifacts. No licence/activation bypass; main app is never launched.
+# One approved run: install 9.3.0 full, capture what the silent install waits on, answer default,
+# update with 9.5.0-24870, then diff disk + background wiring (services, tasks, startup, ports, processes).
+# Static/observe only. No licence bypass. Downloads live in temp and are deleted. No commits.
 on:
   push:
     branches: [v1.0-test]
@@ -13,125 +14,236 @@ concurrency:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
-      - name: Download full installer (temp only)
+      - name: Download both installers (temp only)
         shell: pwsh
         run: |
           $dl = "$env:RUNNER_TEMP\dl"; New-Item -ItemType Directory -Force $dl | Out-Null
-          $exe = "$dl\setup-full.exe"
-          curl.exe -sSL -o $exe "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
-          if (-not (Test-Path $exe)) { "download FAILED"; exit 1 }
-          $len = (Get-Item $exe).Length
-          "installer bytes: $len"
-          if ($len -lt 1000000) { "suspiciously small, first bytes:"; Get-Content $exe -TotalCount 3; exit 1 }
-          "sha256: " + (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          curl.exe -sSL -o "$dl\setup-93.exe" "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
+          "9.3.0 bytes: " + (Get-Item "$dl\setup-93.exe").Length + " sha256: " + (Get-FileHash "$dl\setup-93.exe" -Algorithm SHA256).Hash.ToLower()
+          curl.exe -sSL -o "$dl\setup-95.exe" "https://idr01.zata.ai/smartproject/SCPRO-Version/SmartCutHDPro-9.5.0-24870.exe"
+          "9.5.0 bytes: " + (Get-Item "$dl\setup-95.exe").Length + " sha256: " + (Get-FileHash "$dl\setup-95.exe" -Algorithm SHA256).Hash.ToLower()
 
-      - name: Silent install to temp (Inno flags + log, 420s cap)
+      - name: Baseline background snapshot
         shell: pwsh
         run: |
-          $dst = "C:\SmartCutHD-Probe"
-          $log = "$env:RUNNER_TEMP\install.log"
-          $args = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dst`" /LOG=`"$log`""
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup-full.exe" -ArgumentList $args -PassThru
-          $finished = $p.WaitForExit(420000)
-          if (-not $finished) {
-            "installer still running at 420s - snapshot before kill:"
-            Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Name, MainWindowTitle | Format-Table -AutoSize | Out-String
-            $p.Kill(); "killed"
-          }
-          "installer exit: " + $p.ExitCode
-          if (Test-Path $log) { "== install.log head:"; Get-Content $log -TotalCount 6; "== install.log tail:"; Get-Content $log -Tail 10 }
-          if (Test-Path $dst) { "installed to $dst" } else {
-            "no dir at $dst - checking default locations:"
-            Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { "FOUND: " + $_.FullName }
-          }
+          $b = "$env:RUNNER_TEMP\snap"; New-Item -ItemType Directory -Force $b | Out-Null
+          Get-Service | Select-Object Name, DisplayName, Status, StartType, BinaryPathName | Export-Csv "$b\svc-before.csv" -NoTypeInformation
+          Get-ScheduledTask | Select-Object TaskName, TaskPath, State | Export-Csv "$b\task-before.csv" -NoTypeInformation
+          $runKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')
+          foreach ($k in $runKeys) { if (Test-Path $k) { (Get-ItemProperty $k).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$k :: $($_.Name) = $($_.Value)" } } } | Out-File "$b\run-before.txt"
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress, LocalPort, OwningProcess, @{n='Proc';e={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name}} | Sort-Object LocalPort | Export-Csv "$b\ports-before.csv" -NoTypeInformation
+          Get-Process | Select-Object Name, Id, Path | Export-Csv "$b\proc-before.csv" -NoTypeInformation
+          "baseline saved"
 
-      - name: Fallback unpack with innounp (if install produced nothing)
+      - name: Install 9.3.0 with window watch + default-answer
         shell: pwsh
         run: |
-          $dst = "C:\SmartCutHD-Probe"
-          $def = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue)
-          if (Test-Path $dst) { "install present, fallback skipped"; exit 0 }
-          if ($def) { "default-path install found, fallback skipped"; exit 0 }
-          curl.exe -sSL -o "$env:RUNNER_TEMP\innounp.zip" "https://www.rathlev-home.de/tools/download/innounp-2.zip"
-          Expand-Archive -Force "$env:RUNNER_TEMP\innounp.zip" "$env:RUNNER_TEMP\innounp"
-          $iu = Get-ChildItem -Recurse "$env:RUNNER_TEMP\innounp" -Filter innounp.exe | Select-Object -First 1
-          & $iu.FullName -x -m -d"C:\SmartCutHD-Probe" "$env:RUNNER_TEMP\dl\setup-full.exe" *> "$env:RUNNER_TEMP\innounp.log"
-          $lines = Get-Content "$env:RUNNER_TEMP\innounp.log"
-          "innounp output lines: " + $lines.Count
-          $lines | Select-Object -First 5
-          "..."
-          $lines | Select-Object -Last 5
-          "extracted count: " + (($lines | Select-String -Pattern ' - extracted$').Count)
-          if (Test-Path $dst) { "innounp unpacked to $dst" } else { "innounp produced nothing" }
+          $shots = "$env:RUNNER_TEMP\shots"; New-Item -ItemType Directory -Force $shots | Out-Null
+          $sig = @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class WinEnum {
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWnd, EnumWindowsProc cb, IntPtr lp);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lp);
+}
+'@
+          Add-Type -TypeDefinition $sig
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          function Get-TopWindows {
+            $list = New-Object System.Collections.ArrayList
+            $cb = [WinEnum+EnumWindowsProc]{ param($h, $lp)
+              if ([WinEnum]::IsWindowVisible($h)) {
+                $sb = New-Object System.Text.StringBuilder 512; [void][WinEnum]::GetWindowText($h, $sb, 512)
+                $cb2 = New-Object System.Text.StringBuilder 256; [void][WinEnum]::GetClassName($h, $cb2, 256)
+                [void]$list.Add([pscustomobject]@{ Handle = $h; Title = $sb.ToString(); Class = $cb2.ToString() })
+              }
+              return $true }
+            [void][WinEnum]::EnumWindows($cb, [IntPtr]::Zero)
+            $list
+          }
+          function Get-ChildCtl($hwnd) {
+            $list = New-Object System.Collections.ArrayList
+            $cb = [WinEnum+EnumWindowsProc]{ param($h, $lp)
+              $sb = New-Object System.Text.StringBuilder 512; [void][WinEnum]::GetWindowText($h, $sb, 512)
+              $cb2 = New-Object System.Text.StringBuilder 256; [void][WinEnum]::GetClassName($h, $cb2, 256)
+              [void]$list.Add($cb2.ToString() + " :: " + $sb.ToString())
+              return $true }
+            [void][WinEnum]::EnumChildWindows($hwnd, $cb, [IntPtr]::Zero)
+            $list
+          }
+          function Take-Shot($name) {
+            try {
+              $bnd = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $bnd.Width, $bnd.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($bnd.Location, [System.Drawing.Point]::Empty, $bnd.Size)
+              $safe = ($name -replace '[^\w\-]', '_'); if ($safe.Length -gt 60) { $safe = $safe.Substring(0,60) }
+              $path = "$env:RUNNER_TEMP\shots\shot_$($script:shotN)_$safe.png"
+              $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+              "screenshot saved: $path"
+            } catch { "screenshot failed: " + $_.Exception.Message }
+          }
+          $log = "$env:RUNNER_TEMP\install-93.log"
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $log + '"'
+          $proc = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup-93.exe" -ArgumentList $args -PassThru
+          $script:shotN = 0
+          $seen = @{}
+          $elapsed = 0
+          while (-not $proc.HasExited -and $elapsed -lt 720) {
+            Start-Sleep -Seconds 12; $elapsed += 12
+            foreach ($w in (Get-TopWindows)) {
+              if ($w.Title -eq '' -or $w.Title -eq 'Program Manager') { continue }
+              $key = $w.Handle.ToInt64()
+              if (-not $seen.ContainsKey($key)) {
+                $seen[$key] = $true
+                $script:shotN++
+                "== NEW WINDOW: title='$($w.Title)' class='$($w.Class)'"
+                $ctls = Get-ChildCtl $w.Handle
+                $hasBtn = $false
+                foreach ($c in $ctls) { "   ctl: $c"; if ($c -match '^Button') { $hasBtn = $true } }
+                if ($w.Class -match '#32770' -or $w.Title -match 'Setup|Install|Error|SmartCut') { Take-Shot $w.Title }
+                if ($hasBtn -and $w.Class -match '#32770') {
+                  "   -> dialog with buttons; answering with default (ENTER)"
+                  try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
+                }
+              }
+            }
+          }
+          "installer exited: " + (-not $proc.HasExited -eq $false) + " after ~$elapsed s; exit: " + $(if ($proc.HasExited) { $proc.ExitCode } else { 'KILLED'; $proc.Kill(); 'killed' })
+          if (Test-Path $log) { "== install.log tail:"; Get-Content $log -Tail 20 }
+          "== install dirs after 9.3.0:"
+          Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { "UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName + " | " + (Get-ItemProperty $_.PSPath).InstallLocation }
 
-      - name: Locate ProxyFileCreation.exe + tree overview
+      - name: Snapshot 9.3.0 installed tree
         shell: pwsh
         run: |
-          $roots = @("C:\SmartCutHD-Probe") + @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName)
-          $roots = $roots | Where-Object { Test-Path $_ }
-          if (-not $roots) { "no install dir anywhere, skipped"; exit 0 }
-          foreach ($r in $roots) {
-            "== root: $r"
-            Get-ChildItem $r -Directory | ForEach-Object { "  [dir] " + $_.Name }
-          }
-          "== FULL PAYLOAD LISTING (path, bytes):"
-          foreach ($r in $roots) {
-            Get-ChildItem -Recurse $r -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($r,'') + "  (" + $_.Length + ")" }
-          }
-          $proxy = Get-ChildItem -Recurse $roots -Filter "ProxyFileCreation.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($proxy) {
-            "PROXY TOOL FOUND: " + $proxy.FullName
-            "size: " + $proxy.Length + "  FileVer: " + $proxy.VersionInfo.FileVersion + "  Product: " + $proxy.VersionInfo.ProductName
-            "== proxy tool folder contents:"
-            Get-ChildItem -Recurse $proxy.Directory -Depth 2 -File | Select-Object @{n='rel';e={$_.FullName.Replace($proxy.Directory.FullName,'')}}, Length | Sort-Object rel | Format-Table -AutoSize | Out-String -Width 220
-          } else {
-            "ProxyFileCreation.exe NOT found - any *proxy* names:"
-            Get-ChildItem -Recurse $roots -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'proxy' } | Select-Object -First 20 FullName
-          }
+          $root = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
+          if (-not $root) { "no install dir, skipped"; exit 0 }
+          "install root: $root"
+          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length + "|" + $_.LastWriteTimeUtc.Ticks } | Out-File "$env:RUNNER_TEMP\snap\tree-93.txt" -Encoding utf8
+          "tree lines: " + (Get-Content "$env:RUNNER_TEMP\snap\tree-93.txt").Count
 
-      - name: Static read of proxy converter options
+      - name: Update with 9.5.0 (same watch + default-answer)
         shell: pwsh
         run: |
-          $roots = @("C:\SmartCutHD-Probe") + @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Where-Object { Test-Path $_ }
-          if (-not $roots) { "no install dir, skipped"; exit 0 }
-          $proxy = Get-ChildItem -Recurse $roots -Filter "ProxyFileCreation.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $proxy) { "no proxy exe, skipped"; exit 0 }
-          $pd = $proxy.Directory.FullName
-          "== JS/text sources inside proxy folder:"
-          $srcs = Get-ChildItem -Recurse $pd -Include *.js,*.json,*.html,*.asar -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 8000000 }
-          $srcs | ForEach-Object { "  " + $_.FullName.Replace($pd,'') + " (" + $_.Length + " bytes)" }
-          $patterns = 'nvenc|hevc|h264|libx26[45]|prores|dnxh|qsv|amf|_mf|crf|preset|bitrate|-c:v|-s \d|scale=|vidstab|vid\.stab|gyroflow|ffmpeg'
-          foreach ($s in $srcs) {
-            "== matches in " + $s.Name
-            Select-String -Path $s.FullName -Pattern $patterns -AllMatches |
-              ForEach-Object { $_.Line.Trim() } | Where-Object { $_.Length -lt 400 } |
-              Select-Object -First 25
+          $sig = 'placeholder'
+          $log = "$env:RUNNER_TEMP\install-95.log"
+          $args = '/VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $log + '"'
+          $proc = Start-Process -FilePath "$env:RUNNER_TEMP\dl\setup-95.exe" -ArgumentList $args -PassThru
+          $elapsed = 0
+          $seenWins = @{}
+          Add-Type -AssemblyName System.Windows.Forms
+          $sig2 = @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class WinEnum2 {
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lp);
+}
+'@
+          Add-Type -TypeDefinition $sig2
+          while (-not $proc.HasExited -and $elapsed -lt 720) {
+            Start-Sleep -Seconds 12; $elapsed += 12
+            $cb = [WinEnum2+EnumWindowsProc]{ param($h, $lp)
+              if ([WinEnum2]::IsWindowVisible($h)) {
+                $sb = New-Object System.Text.StringBuilder 512; [void][WinEnum2]::GetWindowText($h, $sb, 512)
+                $t = $sb.ToString()
+                if ($t -and $t -ne 'Program Manager' -and -not $seenWins.ContainsKey($h.ToInt64())) {
+                  $seenWins[$h.ToInt64()] = $true
+                  "== NEW WINDOW: '$t'"
+                }
+              }
+              return $true }
+            [void][WinEnum2]::EnumWindows($cb, [IntPtr]::Zero)
           }
+          if (-not $proc.HasExited) { "still running at 720s, killing"; $proc.Kill() }
+          "9.5.0 installer exit: " + $(if ($proc.HasExited) { $proc.ExitCode } else { 'killed' })
+          if (Test-Path $log) { "== install.log tail:"; Get-Content $log -Tail 20 }
 
-      - name: Launch check on proxy tool (observe only, then kill)
+      - name: Post-update snapshots + diffs
         shell: pwsh
         run: |
-          $roots = @("C:\SmartCutHD-Probe") + @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Where-Object { Test-Path $_ }
-          if (-not $roots) { "no install dir, skipped"; exit 0 }
-          $proxy = Get-ChildItem -Recurse $roots -Filter "ProxyFileCreation.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $proxy) { "no proxy exe, skipped"; exit 0 }
-          "== launching " + $proxy.FullName + " (observe 20s, no input, then kill)"
-          $p = Start-Process -FilePath $proxy.FullName -WorkingDirectory $proxy.Directory.FullName -PassThru
-          Start-Sleep -Seconds 20
-          $alive = -not $p.HasExited
-          "still running after 20s: $alive"
-          if ($alive) {
-            $procs = Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Name, MainWindowTitle
-            if ($procs) { "windows visible:"; $procs | Format-Table -AutoSize | Out-String } else { "no visible windows (headless or no GUI yet)" }
-            "child processes:"; Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $p.Id } | Select-Object Name, ProcessId | Format-Table -AutoSize | Out-String
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; "killed"
-          } else { "exit code: " + $p.ExitCode }
+          $b = "$env:RUNNER_TEMP\snap"
+          Get-Service | Select-Object Name, DisplayName, Status, StartType, BinaryPathName | Export-Csv "$b\svc-after.csv" -NoTypeInformation
+          Get-ScheduledTask | Select-Object TaskName, TaskPath, State | Export-Csv "$b\task-after.csv" -NoTypeInformation
+          $runKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')
+          foreach ($k in $runKeys) { if (Test-Path $k) { (Get-ItemProperty $k).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { "$k :: $($_.Name) = $($_.Value)" } } } | Out-File "$b\run-after.txt"
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress, LocalPort, OwningProcess, @{n='Proc';e={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name}} | Sort-Object LocalPort | Export-Csv "$b\ports-after.csv" -NoTypeInformation
+          Get-Process | Select-Object Name, Id, Path | Export-Csv "$b\proc-after.csv" -NoTypeInformation
+          "== SERVICES added/changed:"
+          $sb = Import-Csv "$b\svc-before.csv"; $sa = Import-Csv "$b\svc-after.csv"
+          Compare-Object $sb $sa -Property Name, Status, StartType | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200
+          "== SmartCut/Monarch-related services:"
+          $sa | Where-Object { $_.Name -match 'smart|monarch|zinnia' -or $_.DisplayName -match 'smart|monarch|zinnia' -or $_.BinaryPathName -match 'SmartCut|Monarch' } | Format-Table Name, Status, StartType, BinaryPathName -AutoSize | Out-String -Width 250
+          "== SCHEDULED TASKS added:"
+          $tb = Import-Csv "$b\task-before.csv"; $ta = Import-Csv "$b\task-after.csv"
+          Compare-Object $tb $ta -Property TaskName, TaskPath | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 200
+          "== RUN KEYS added:"
+          $rb = Get-Content "$b\run-before.txt"; $ra = Get-Content "$b\run-after.txt"
+          Compare-Object $rb $ra | Where-Object SideIndicator -eq '=>' | Select-Object -First 20 | ForEach-Object InputObject
+          "== LISTENING PORTS added:"
+          $pb = Import-Csv "$b\ports-before.csv"; $pa = Import-Csv "$b\ports-after.csv"
+          Compare-Object $pb $pa -Property LocalPort, Proc | Where-Object SideIndicator -eq '=>' | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 200
+          "== PROCESSES added (post-update, still running):"
+          $pb2 = Import-Csv "$b\proc-before.csv"; $pa2 = Import-Csv "$b\proc-after.csv"
+          Compare-Object $pb2 $pa2 -Property Name | Where-Object SideIndicator -eq '=>' | Select-Object -First 40 | Format-Table -AutoSize | Out-String -Width 200
+          "== SmartCut-related running processes:"
+          $pa2 | Where-Object { $_.Path -match 'SmartCut|Monarch' -or $_.Name -match 'smart|monarch' } | Format-Table Name, Path -AutoSize | Out-String -Width 250
+
+      - name: Tree diff 9.3.0 vs updated
+        shell: pwsh
+        run: |
+          $b = "$env:RUNNER_TEMP\snap"
+          if (-not (Test-Path "$b\tree-93.txt")) { "no 9.3.0 tree snapshot, skipped"; exit 0 }
+          $root = @(Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
+          if (-not $root) { "no install dir after update, skipped"; exit 0 }
+          "install root: $root"
+          Get-ChildItem -Recurse $root -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Replace($root,'') + "|" + $_.Length + "|" + $_.LastWriteTimeUtc.Ticks } | Out-File "$b\tree-95.txt" -Encoding utf8
+          $t93 = Get-Content "$b\tree-93.txt"; $t95 = Get-Content "$b\tree-95.txt"
+          "files 9.3.0: " + $t93.Count + " ; after update: " + $t95.Count
+          $paths93 = $t93 | ForEach-Object { ($_ -split '\|')[0] }
+          $paths95 = $t95 | ForEach-Object { ($_ -split '\|')[0] }
+          "== ADDED by update (count + first 40):"
+          $added = Compare-Object $paths93 $paths95 | Where-Object SideIndicator -eq '=>' | ForEach-Object InputObject
+          $added.Count; $added | Select-Object -First 40
+          "== REMOVED by update (count + first 40):"
+          $removed = Compare-Object $paths93 $paths95 | Where-Object SideIndicator -eq '<=' | ForEach-Object InputObject
+          $removed.Count; $removed | Select-Object -First 40
+          "== SIZE-CHANGED (first 40):"
+          $h93 = @{}; $t93 | ForEach-Object { $p = $_ -split '\|'; $h93[$p[0]] = $p[1] }
+          $h95 = @{}; $t95 | ForEach-Object { $p = $_ -split '\|'; $h95[$p[0]] = $p[1] }
+          $changed = 0; $shown = 0
+          foreach ($k in $h93.Keys) { if ($h95.ContainsKey($k) -and $h93[$k] -ne $h95[$k]) { $changed++; if ($shown -lt 40) { "$k  $($h93[$k]) -> $($h95[$k])"; $shown++ } } }
+          "size-changed total: $changed"
+
+      - name: Upload hang-dialog screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-dialog-shots
+          path: ${{ runner.temp }}\shots
+          if-no-files-found: ignore
+          retention-days: 5
 
       - name: Cleanup
         if: ${{ always() }}
         shell: pwsh
         run: |
-          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\dl","$env:RUNNER_TEMP\innounp","$env:RUNNER_TEMP\install.log","C:\SmartCutHD-Probe","C:\Program Files\SmartCut HD","C:\Program Files (x86)\SmartCut HD" -ErrorAction SilentlyContinue
-          "cleaned"
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\dl" -ErrorAction SilentlyContinue
+          "downloads cleaned"
