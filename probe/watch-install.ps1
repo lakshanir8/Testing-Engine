@@ -2,6 +2,7 @@ param(
   [string]$Installer,
   [string]$LogPath,
   [string]$ShotsDir,
+  [string]$Phase = 'p1',
   [int]$CapSeconds = 720
 )
 $sig = @'
@@ -53,7 +54,7 @@ function Take-Shot($name) {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($bnd.Location, [System.Drawing.Point]::Empty, $bnd.Size)
     $safe = ($name -replace '[^\w\-]', '_'); if ($safe.Length -gt 60) { $safe = $safe.Substring(0,60) }
-    $path = Join-Path $ShotsDir ("shot_{0}_{1}.png" -f $script:shotN, $safe)
+    $path = Join-Path $ShotsDir ("shot_{0}_{1}_{2}.png" -f $Phase, $script:shotN, $safe)
     $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()
     "screenshot saved: $path"
@@ -78,6 +79,13 @@ while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
       $hasBtn = $false
       foreach ($c in $ctls) { "   ctl: $c"; if ($c -match '^Button') { $hasBtn = $true } }
       if ($w.Class -match '#32770' -or $w.Title -match 'Setup|Install|Error|SmartCut') { Take-Shot $w.Title }
+      $allText = ($ctls -join ' ')
+      if ($allText -match 'licen[cs]e|activat|serial|dongle|product key|register') {
+        "   -> LICENCE/ACTIVATION-LOOKING PROMPT - NOT answering; leaving it open and stopping the install"
+        Take-Shot ($w.Title + '_LICENCEPROMPT')
+        $script:licencePromptSeen = $true
+        break
+      }
       if ($hasBtn -and $w.Class -match '#32770') {
         "   -> dialog with buttons; answering with default (ENTER)"
         try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
@@ -85,6 +93,7 @@ while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
     }
   }
 }
+if ($script:licencePromptSeen) { "stopped at licence/activation prompt; killing installer"; if (-not $proc.HasExited) { $proc.Kill() } }
 if ($proc.HasExited) { "installer exited after ~$elapsed s, exit code: " + $proc.ExitCode }
 else { "installer still running at $elapsed s cap - killing"; $proc.Kill() }
 if (Test-Path $LogPath) { "== install.log tail:"; Get-Content $LogPath -Tail 20 }

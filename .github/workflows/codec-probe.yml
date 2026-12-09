@@ -43,10 +43,17 @@ jobs:
           Get-Process | Select-Object Name, Id, Path | Export-Csv "$b\proc-before.csv" -NoTypeInformation
           "baseline saved"
 
+      - name: 'Create X: drive (installer expected target)'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "C:\SmartCutX" | Out-Null
+          subst X: C:\SmartCutX
+          subst
+
       - name: Install 9.3.0 with window watch + default-answer
         shell: pwsh
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -CapSeconds 720
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 900
           "== install dirs after 9.3.0:"
           Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
           Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { "UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName + " | " + (Get-ItemProperty $_.PSPath).InstallLocation }
@@ -63,7 +70,7 @@ jobs:
       - name: Update with 9.5.0 (same watch + default-answer)
         shell: pwsh
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -CapSeconds 720
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 900
 
       - name: Post-update snapshots + wiring diffs
         shell: pwsh
@@ -121,6 +128,23 @@ jobs:
           foreach ($k in $h93.Keys) { if ($h95.ContainsKey($k) -and $h93[$k] -ne $h95[$k]) { $changed++; if ($shown -lt 40) { "$k  $($h93[$k]) -> $($h95[$k])"; $shown++ } } }
           "size-changed total: $changed"
 
+      - name: Phone-home surface scan (hosts only)
+        shell: pwsh
+        run: |
+          $root = @(Get-Item "X:\SmartCut*","C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object FullName) | Select-Object -First 1
+          if (-not $root) { "no install dir, skipped"; exit 0 }
+          "scanning small executables under $root for embedded URLs (host names only):"
+          $hosts = @{}
+          Get-ChildItem -Recurse $root -Include *.exe,*.dll -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 40000000 } | ForEach-Object {
+            $bytes = [System.IO.File]::ReadAllBytes($_.FullName)
+            $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+            foreach ($m in [regex]::Matches($text, 'https?://([A-Za-z0-9.\-]+\.[A-Za-z]{2,})')) {
+              $hosts[$m.Groups[1].Value.ToLower()] = $true
+            }
+          }
+          "distinct hosts found in binaries:"
+          $hosts.Keys | Sort-Object
+
       - name: Upload hang-dialog screenshots
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -128,7 +152,7 @@ jobs:
           name: setup-dialog-shots
           path: ${{ runner.temp }}\shots
           if-no-files-found: ignore
-          retention-days: 5
+          retention-days: 1
 
       - name: Cleanup
         if: ${{ always() }}
