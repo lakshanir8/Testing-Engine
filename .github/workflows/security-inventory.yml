@@ -1,0 +1,78 @@
+name: security-inventory
+# Read-only inventory of what the 9.3.0 install puts on a Windows machine: signatures, PE sections and
+# entropy, URLs and hostnames inside the binaries, and the background wiring (services, drivers, tasks,
+# Run keys, firewall rules, listening ports). Nothing is patched, disabled or bypassed.
+on:
+  push:
+    branches: ['probe/**']
+    paths: ['.github/workflows/security-inventory.yml', 'probe/security-inventory.ps1']
+concurrency:
+  group: security-inventory-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  inventory:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Download 9.3.0 installer (verified)
+        shell: pwsh
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"; New-Item -ItemType Directory -Force $dl | Out-Null
+          $u = "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
+          $p = "$dl\setup-93.exe"
+          for ($i = 1; $i -le 3; $i++) {
+            try { Invoke-WebRequest -Uri $u -OutFile $p -UseBasicParsing -TimeoutSec 900 } catch { Start-Sleep -Seconds 5 }
+            if ((Test-Path $p) -and ((Get-Item $p).Length -eq 334676064)) { break }
+          }
+          $sha = (Get-FileHash $p -Algorithm SHA256).Hash.ToLower()
+          "sha256: $sha"
+          if ($sha -ne "41b6196bef6db4d8b49b411bf081dd512c276b4c1c84ffd260348f7265f06eee") { throw "installer hash mismatch" }
+
+      - name: "Create X: drive"
+        shell: pwsh
+        run: |
+          $vhd = "C:\SmartCutX"; New-Item -ItemType Directory -Force $vhd | Out-Null
+          subst X: $vhd
+          "X: -> $vhd"
+
+      - name: Install 9.3.0 with the window watcher
+        shell: pwsh
+        timeout-minutes: 20
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          pwsh -NoProfile -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 780 -ResultFile "$env:RUNNER_TEMP\res-93.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-93.txt"
+          Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 40
+
+      - name: Inventory the installed tree and the machine
+        shell: pwsh
+        timeout-minutes: 30
+        continue-on-error: true
+        run: |
+          pwsh -NoProfile -File probe\security-inventory.ps1 -OutDir "$env:RUNNER_TEMP\sec"
+
+      - name: Upload the inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-inventory
+          path: ${{ runner.temp }}/sec/**
+          if-no-files-found: warn
+          retention-days: 2
+
+      - name: Upload install evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inventory-install-evidence
+          path: |
+            ${{ runner.temp }}/res-93.txt
+            ${{ runner.temp }}/watch-93.txt
+            ${{ runner.temp }}/install-93.log
+          if-no-files-found: warn
+          retention-days: 2
