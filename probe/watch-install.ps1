@@ -253,3 +253,5 @@ try {
 Start-Sleep -Seconds 3
 "watcher done"
 [System.Environment]::Exit(0)
+
+# Trigger note (2026-12-10): start run 31 on the detached-watcher design.
