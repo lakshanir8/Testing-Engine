@@ -14,7 +14,7 @@ name: codec-probe
 # phone-home host scan, staged artifacts plus the video. Observe only, downloads deleted, no commits.
 on:
   push:
-    branches: [v1.0-test]
+    branches: [v1.0-test, 'probe/**']
     paths: ['.github/workflows/codec-probe.yml', 'probe/watch-install.ps1']
 
 concurrency:
