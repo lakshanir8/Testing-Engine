@@ -184,7 +184,7 @@ $hardDeadline = (Get-Date).AddSeconds($CapSeconds + 90)
     if ($allText -match 'firewall') {
       $r = Click-ChildButton $w.Handle @('Yes','Allow access','Unblock','Continue','OK')
       if ($r) { "   -> firewall exception prompt: posted click on '$r'" }
-      else { "   -> firewall prompt: no matching button; sending ENTER"; try { [void][WinEnum]::SetForegroundWindow($w.Handle); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch {} }
+      else { "   -> firewall prompt: no matching button this pass (no key injection, it can block)" }
       $attempts[$key]++
       continue
     }

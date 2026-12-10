@@ -1,7 +1,8 @@
 name: codec-probe
-# Run 19 (same approval: proceed until the install is done). Run 18 installed the full payload and
+# Run 21 (same approval: proceed until the install is done). Run 18 installed the full payload and
 # QuickTime, then waited 904s on the setup's own firewall-exception prompt (Yes/No); that prompt is now
-# answered Yes. Generic clicking stays limited to single-button message boxes. Back to the direct watcher call that
+# answered Yes (button post only, no key injection). Each phase now polls for the watcher's result
+# file instead of blocking on the watcher, so a stuck window cannot run the step into its timeout. Back to the direct watcher call that
 # completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
 # 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept
@@ -28,7 +29,7 @@ jobs:
       - name: Checkout (for probe/watch-install.ps1)
         uses: actions/checkout@v4
         with:
-          ref: v1.0-test
+          ref: ${{ github.ref_name }}
 
       - name: Download both installers (temp only)
         shell: pwsh
@@ -86,9 +87,30 @@ jobs:
         shell: pwsh
         timeout-minutes: 30
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 900 -ResultFile "$env:RUNNER_TEMP\res-93.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-93.txt"
-          "watcher exit code: $LASTEXITCODE"
-          Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 80
+          $watchOut = "$env:RUNNER_TEMP\watch-93.txt"
+          $resFile  = "$env:RUNNER_TEMP\res-93.txt"
+          $wa = @('-NoProfile','-ExecutionPolicy','Bypass','-File','probe\watch-install.ps1','-Installer',"$env:RUNNER_TEMP\dl\setup-93.exe",'-LogPath',"$env:RUNNER_TEMP\install-93.log",'-ShotsDir',"$env:RUNNER_TEMP\shots",'-Phase','p93','-CapSeconds','900','-ResultFile',$resFile,'-AllowQuickTimeEula')
+          $wp = Start-Process -FilePath 'pwsh' -ArgumentList $wa -RedirectStandardOutput $watchOut -RedirectStandardError "$env:RUNNER_TEMP\watch-93.err.txt" -PassThru -WindowStyle Hidden
+          "watcher pid $($wp.Id) - polling for its result file instead of blocking on it"
+          $limit = (Get-Date).AddSeconds(1020)
+          $hung = $false
+          while ((Get-Date) -lt $limit) {
+            $exited = $false
+            try { $exited = $wp.HasExited } catch { $exited = $true }
+            if ($exited) { break }
+            if (Test-Path $resFile) { Start-Sleep -Seconds 6; try { if ($wp.HasExited) { break } } catch {} }
+            Start-Sleep -Seconds 5
+          }
+          try { $exited = $wp.HasExited } catch { $exited = $true }
+          if (-not $exited) {
+            $hung = $true
+            "watcher did not exit in time - stopping it and the setup it was watching"
+            Stop-Process -Id $wp.Id -Force -ErrorAction SilentlyContinue
+            foreach ($n in @('setup-93','setup-93.tmp','setup-95','setup-95.tmp')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 5
+          }
+          "watcher_hung=$hung"
+          if (Test-Path $watchOut) { Get-Content $watchOut -Tail 120 }
           foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
           $res = @{}
           if (Test-Path "$env:RUNNER_TEMP\res-93.txt") { Get-Content "$env:RUNNER_TEMP\res-93.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
@@ -138,9 +160,30 @@ jobs:
         shell: pwsh
         timeout-minutes: 30
         run: |
-          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 900 -ResultFile "$env:RUNNER_TEMP\res-95.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-95.txt"
-          "watcher exit code: $LASTEXITCODE"
-          Get-Content "$env:RUNNER_TEMP\watch-95.txt" -Tail 80
+          $watchOut = "$env:RUNNER_TEMP\watch-95.txt"
+          $resFile  = "$env:RUNNER_TEMP\res-95.txt"
+          $wa = @('-NoProfile','-ExecutionPolicy','Bypass','-File','probe\watch-install.ps1','-Installer',"$env:RUNNER_TEMP\dl\setup-95.exe",'-LogPath',"$env:RUNNER_TEMP\install-95.log",'-ShotsDir',"$env:RUNNER_TEMP\shots",'-Phase','p95','-CapSeconds','900','-ResultFile',$resFile,'-AllowQuickTimeEula')
+          $wp = Start-Process -FilePath 'pwsh' -ArgumentList $wa -RedirectStandardOutput $watchOut -RedirectStandardError "$env:RUNNER_TEMP\watch-95.err.txt" -PassThru -WindowStyle Hidden
+          "watcher pid $($wp.Id) - polling for its result file instead of blocking on it"
+          $limit = (Get-Date).AddSeconds(1020)
+          $hung = $false
+          while ((Get-Date) -lt $limit) {
+            $exited = $false
+            try { $exited = $wp.HasExited } catch { $exited = $true }
+            if ($exited) { break }
+            if (Test-Path $resFile) { Start-Sleep -Seconds 6; try { if ($wp.HasExited) { break } } catch {} }
+            Start-Sleep -Seconds 5
+          }
+          try { $exited = $wp.HasExited } catch { $exited = $true }
+          if (-not $exited) {
+            $hung = $true
+            "watcher did not exit in time - stopping it and the setup it was watching"
+            Stop-Process -Id $wp.Id -Force -ErrorAction SilentlyContinue
+            foreach ($n in @('setup-93','setup-93.tmp','setup-95','setup-95.tmp')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 5
+          }
+          "watcher_hung=$hung"
+          if (Test-Path $watchOut) { Get-Content $watchOut -Tail 120 }
           foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
           $res = @{}
           if (Test-Path "$env:RUNNER_TEMP\res-95.txt") { Get-Content "$env:RUNNER_TEMP\res-95.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
