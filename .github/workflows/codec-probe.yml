@@ -89,27 +89,28 @@ jobs:
         run: |
           $watchOut = "$env:RUNNER_TEMP\watch-93.txt"
           $resFile  = "$env:RUNNER_TEMP\res-93.txt"
-          $wa = @('-NoProfile','-ExecutionPolicy','Bypass','-File','probe\watch-install.ps1','-Installer',"$env:RUNNER_TEMP\dl\setup-93.exe",'-LogPath',"$env:RUNNER_TEMP\install-93.log",'-ShotsDir',"$env:RUNNER_TEMP\shots",'-Phase','p93','-CapSeconds','900','-ResultFile',$resFile,'-AllowQuickTimeEula')
-          $wp = Start-Process -FilePath 'pwsh' -ArgumentList $wa -RedirectStandardOutput $watchOut -RedirectStandardError "$env:RUNNER_TEMP\watch-93.err.txt" -PassThru -WindowStyle Hidden
-          "watcher pid $($wp.Id) - polling for its result file instead of blocking on it"
-          $limit = (Get-Date).AddSeconds(1020)
-          $hung = $false
+          $inner = 'pwsh -NoProfile -ExecutionPolicy Bypass -File probe\watch-install.ps1 -Installer "' + "$env:RUNNER_TEMP\dl\setup-93.exe" + '" -LogPath "' + "$env:RUNNER_TEMP\install-93.log" + '" -ShotsDir "' + "$env:RUNNER_TEMP\shots" + '" -Phase p93 -CapSeconds 900 -ResultFile "' + $resFile + '" -AllowQuickTimeEula'
+          # cmd owns the redirection so PowerShell never holds a pipe to the watcher; a stuck window can then
+          # never keep the step alive past the poll ceiling below.
+          $wp = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', ($inner + ' > "' + $watchOut + '" 2>&1') -PassThru -WindowStyle Hidden
+          "watcher launcher pid $($wp.Id) - polling for the result file instead of blocking on the watcher"
+          $limit = (Get-Date).AddSeconds(1050)
           while ((Get-Date) -lt $limit) {
             $exited = $false
             try { $exited = $wp.HasExited } catch { $exited = $true }
             if ($exited) { break }
-            if (Test-Path $resFile) { Start-Sleep -Seconds 6; try { if ($wp.HasExited) { break } } catch {} }
+            if (Test-Path $resFile) { Start-Sleep -Seconds 8; try { if ($wp.HasExited) { break } } catch {} }
             Start-Sleep -Seconds 5
           }
           try { $exited = $wp.HasExited } catch { $exited = $true }
           if (-not $exited) {
-            $hung = $true
-            "watcher did not exit in time - stopping it and the setup it was watching"
+            "watcher still alive at the poll ceiling - stopping watcher, setup and QuickTime installer"
             Stop-Process -Id $wp.Id -Force -ErrorAction SilentlyContinue
-            foreach ($n in @('setup-93','setup-93.tmp','setup-95','setup-95.tmp')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
-            Start-Sleep -Seconds 5
+            Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'watch-install' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            foreach ($n in @('setup-93','setup-93.tmp','setup-95','setup-95.tmp','QuickTimeInstaller')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 8
           }
-          "watcher_hung=$hung"
+          "watcher_exited=$exited"
           if (Test-Path $watchOut) { Get-Content $watchOut -Tail 120 }
           foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
           $res = @{}
@@ -162,27 +163,28 @@ jobs:
         run: |
           $watchOut = "$env:RUNNER_TEMP\watch-95.txt"
           $resFile  = "$env:RUNNER_TEMP\res-95.txt"
-          $wa = @('-NoProfile','-ExecutionPolicy','Bypass','-File','probe\watch-install.ps1','-Installer',"$env:RUNNER_TEMP\dl\setup-95.exe",'-LogPath',"$env:RUNNER_TEMP\install-95.log",'-ShotsDir',"$env:RUNNER_TEMP\shots",'-Phase','p95','-CapSeconds','900','-ResultFile',$resFile,'-AllowQuickTimeEula')
-          $wp = Start-Process -FilePath 'pwsh' -ArgumentList $wa -RedirectStandardOutput $watchOut -RedirectStandardError "$env:RUNNER_TEMP\watch-95.err.txt" -PassThru -WindowStyle Hidden
-          "watcher pid $($wp.Id) - polling for its result file instead of blocking on it"
-          $limit = (Get-Date).AddSeconds(1020)
-          $hung = $false
+          $inner = 'pwsh -NoProfile -ExecutionPolicy Bypass -File probe\watch-install.ps1 -Installer "' + "$env:RUNNER_TEMP\dl\setup-95.exe" + '" -LogPath "' + "$env:RUNNER_TEMP\install-95.log" + '" -ShotsDir "' + "$env:RUNNER_TEMP\shots" + '" -Phase p95 -CapSeconds 900 -ResultFile "' + $resFile + '" -AllowQuickTimeEula'
+          # cmd owns the redirection so PowerShell never holds a pipe to the watcher; a stuck window can then
+          # never keep the step alive past the poll ceiling below.
+          $wp = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', ($inner + ' > "' + $watchOut + '" 2>&1') -PassThru -WindowStyle Hidden
+          "watcher launcher pid $($wp.Id) - polling for the result file instead of blocking on the watcher"
+          $limit = (Get-Date).AddSeconds(1050)
           while ((Get-Date) -lt $limit) {
             $exited = $false
             try { $exited = $wp.HasExited } catch { $exited = $true }
             if ($exited) { break }
-            if (Test-Path $resFile) { Start-Sleep -Seconds 6; try { if ($wp.HasExited) { break } } catch {} }
+            if (Test-Path $resFile) { Start-Sleep -Seconds 8; try { if ($wp.HasExited) { break } } catch {} }
             Start-Sleep -Seconds 5
           }
           try { $exited = $wp.HasExited } catch { $exited = $true }
           if (-not $exited) {
-            $hung = $true
-            "watcher did not exit in time - stopping it and the setup it was watching"
+            "watcher still alive at the poll ceiling - stopping watcher, setup and QuickTime installer"
             Stop-Process -Id $wp.Id -Force -ErrorAction SilentlyContinue
-            foreach ($n in @('setup-93','setup-93.tmp','setup-95','setup-95.tmp')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
-            Start-Sleep -Seconds 5
+            Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'watch-install' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            foreach ($n in @('setup-93','setup-93.tmp','setup-95','setup-95.tmp','QuickTimeInstaller')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 8
           }
-          "watcher_hung=$hung"
+          "watcher_exited=$exited"
           if (Test-Path $watchOut) { Get-Content $watchOut -Tail 120 }
           foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
           $res = @{}
