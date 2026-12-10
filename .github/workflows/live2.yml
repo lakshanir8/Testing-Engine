@@ -1,0 +1,131 @@
+name: route2-install-capture
+# Route 2, authorised by Main at 16:07 on 2026-12-10 after the user rejected doing it by hand.
+# Both installers are started from Task Scheduler, so the Task Scheduler service owns the process and
+# the runner step never holds the installer's output pipe. Every step after that only polls for files.
+# This attempt is 9.3.0 only (the user narrowed it at 16:08). Then the launcher is started, the screen is captured (gdigrab video if the runner has a desktop, and
+# a frame at each step either way), and everything is pushed into the branch and uploaded as artifacts.
+on:
+  push:
+    branches: ['probe/**']
+    paths: ['.github/workflows/live2.yml', 'probe/capture-app.ps1', 'probe/watch-install.ps1']
+permissions:
+  contents: write
+concurrency:
+  group: route2-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Download the 9.3.0 installer (verified)
+        shell: pwsh
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          function Get-Verified($url, $path, $size, $sha, $label) {
+            for ($i = 1; $i -le 3; $i++) {
+              try { Invoke-WebRequest -Uri $url -OutFile $path -UseBasicParsing -TimeoutSec 900 } catch { Start-Sleep -Seconds 5 }
+              if ((Test-Path $path) -and ((Get-Item $path).Length -eq $size)) { break }
+            }
+            $h = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+            "$label size=$((Get-Item $path).Length) sha256=$h"
+            if ($h -ne $sha) { throw "$label hash mismatch" }
+          }
+          $u93 = "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
+          Get-Verified $u93 "$dl\setup-93.exe" 334676064 "41b6196bef6db4d8b49b411bf081dd512c276b4c1c84ffd260348f7265f06eee" "9.3.0"
+
+      - name: Create the X drive
+        shell: pwsh
+        run: |
+          $vhd = "C:\SmartCutX"
+          New-Item -ItemType Directory -Force $vhd | Out-Null
+          subst X: $vhd
+          "X: -> $vhd"
+
+      - name: Install 9.3.0 from a scheduled task
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"
+          $shots = "$env:RUNNER_TEMP\shots93"
+          New-Item -ItemType Directory -Force $shots | Out-Null
+          $res = "$env:RUNNER_TEMP\res-93.txt"
+          Remove-Item $res -ErrorAction SilentlyContinue
+          $watch = (Resolve-Path 'probe\watch-install.ps1').Path
+          $arg = '-NoProfile -ExecutionPolicy Bypass -File "' + $watch + '" -Installer "' + "$dl\setup-93.exe" + '" -LogPath "' + "$env:RUNNER_TEMP\install-93.log" + '" -ShotsDir "' + $shots + '" -Phase p93 -CapSeconds 900 -ResultFile "' + $res + '" -AllowQuickTimeEula'
+          $pwshPath = (Get-Command pwsh).Source
+          $act = New-ScheduledTaskAction -Execute $pwshPath -Argument $arg -WorkingDirectory (Get-Location).Path
+          $prin = New-ScheduledTaskPrincipal -UserId "$env:USERNAME" -LogonType S4U -RunLevel Highest
+          Register-ScheduledTask -TaskName 'sc93' -Action $act -Principal $prin -Force | Out-Null
+          Start-ScheduledTask -TaskName 'sc93'
+          "task sc93 started with: $arg"
+          for ($i = 0; $i -lt 100; $i++) {
+            if (Test-Path $res) { "watcher wrote its result after $($i*10)s"; break }
+            Start-Sleep -Seconds 10
+          }
+          $info = Get-ScheduledTaskInfo -TaskName 'sc93'
+          "task state: $($info.LastTaskResult)"
+          if (Test-Path $res) { Get-Content $res } else { "no result file from the 9.3.0 watcher" }
+          if (Test-Path "$env:RUNNER_TEMP\install-93.log") { "install log tail:"; Get-Content "$env:RUNNER_TEMP\install-93.log" -Tail 12 }
+
+      - name: Check 9.3.0 by the uninstall key and the file count, then push it
+        if: always()
+        shell: pwsh
+        run: |
+          $state = "$env:RUNNER_TEMP\state93"
+          New-Item -ItemType Directory -Force $state | Out-Null
+          $out = New-Object System.Collections.ArrayList
+          [void]$out.Add("== uninstall entries mentioning SmartCut")
+          foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
+              $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+              if ($p.DisplayName -match 'SmartCut') {
+                [void]$out.Add("   name=" + $p.DisplayName + " | version=" + $p.DisplayVersion + " | publisher=" + $p.Publisher)
+              }
+            }
+          }
+          $files = (Get-ChildItem 'X:\SmartCut HD' -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
+          [void]$out.Add("== X:\SmartCut HD file count: $files")
+          [void]$out.Add("== X: root:")
+          Get-ChildItem 'X:\' -ErrorAction SilentlyContinue | ForEach-Object { [void]$out.Add("   " + $_.Name) }
+          $out | Out-File "$state\after-93.txt" -Encoding utf8
+          $out
+          pwsh -NoProfile -File probe\push-live.ps1 -Dir $state -Prefix 'live'
+
+      - name: Open the editor and capture the screen
+        if: always()
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $app = "$env:RUNNER_TEMP\app"
+          New-Item -ItemType Directory -Force $app | Out-Null
+          $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if ($ff) { "ffmpeg found: " + $ff.Source } else { "ffmpeg not found on this runner" }
+          $rec = $null
+          if ($ff) {
+            $rec = Start-Process -FilePath $ff.Source -ArgumentList @('-y','-f','gdigrab','-framerate','10','-i','desktop','-t','100','-pix_fmt','yuv420p',"$app\screen.mp4") -PassThru -WindowStyle Hidden -RedirectStandardError "$app\ffmpeg-stderr.log"
+            Start-Sleep -Seconds 2
+            "ffmpeg started pid $($rec.Id)"
+          }
+          pwsh -NoProfile -File probe\capture-app.ps1 -OutDir $app -AppRoot 'X:\SmartCut HD'
+          if ($rec) { [void]$rec.WaitForExit(120000); "ffmpeg finished" }
+          if (Test-Path "$app\screen.mp4") { "screen.mp4 bytes: " + (Get-Item "$app\screen.mp4").Length } else { "no screen.mp4 produced" }
+          pwsh -NoProfile -File probe\push-live.ps1 -Dir $app -Prefix 'live'
+
+      - name: Upload the captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: route2-capture
+          path: |
+            ${{ runner.temp }}/app/**
+            ${{ runner.temp }}/state93/**
+            ${{ runner.temp }}/shots93/**
+          if-no-files-found: warn
+          retention-days: 2
