@@ -1,7 +1,7 @@
 name: codec-probe
-# Run 16 (same approval: proceed until the install is done). Run 15 wedged inside the watcher because
-# SendMessage blocks on a busy window; the watcher now posts BM_CLICK with PostMessage, retries each
-# window up to 4 times, and has a hard wall-clock deadline. Downloads stay size+sha256 verified. Back to the direct watcher call that
+# Run 18 (same approval: proceed until the install is done). Run 17 showed that clicking the wrapper's
+# VC++ 2010 redistributable wizard makes the setup roll back (exit 5); generic clicking is now limited to
+# single-button message boxes, and multi-page sub-installers are left to run unattended. Back to the direct watcher call that
 # completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
 # 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept

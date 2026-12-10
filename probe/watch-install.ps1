@@ -179,13 +179,18 @@ $hardDeadline = (Get-Date).AddSeconds($CapSeconds + 90)
       $attempts[$key]++
       continue
     }
-    if ($w.Class -match '#32770') {
-      $r = Click-ChildButton $w.Handle @('OK','Yes','Continue','Next','Finish','Install')
-      if ($r) { "   -> dialog: posted click on '$r'" }
-      else { "   -> dialog: sending ENTER (default)"; try { [void][WinEnum]::SetForegroundWindow($w.Handle); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch {} }
+    # Only single-button message boxes are answered generically. Multi-page sub-installers
+    # (the VC++ redistributable wizard, for one) must run unattended: driving them rolled the
+    # whole setup back with exit code 5 in run 17.
+    $btnCount = @($ctls | Where-Object { $_ -match '^Button' }).Count
+    if ($btnCount -eq 1) {
+      $r = Click-ChildButton $w.Handle @('OK','Yes','Continue','Close')
+      if ($r) { "   -> message box: posted click on '$r'" }
+      else { "   -> message box: sending ENTER"; try { [void][WinEnum]::SetForegroundWindow($w.Handle); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch {} }
       $attempts[$key]++
       continue
     }
+    if ($isNew -and $btnCount -gt 1) { "   -> multi-button window left alone ($btnCount buttons)" }
   }
   # Force-exit only QuickTimeInstaller if its upsell pane stays up, so the Inno [Run] entry returns.
   if ($script:qtPromoSeen -and (-not $script:qtPromoDismissed) -and (($elapsed - $script:qtPromoSince) -ge 180)) {
