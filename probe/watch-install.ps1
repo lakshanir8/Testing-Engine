@@ -98,7 +98,11 @@ function Take-Shot($name) {
 $argLine = '/VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $LogPath + '"'
 "launching: $Installer"
 if ($AllowQuickTimeEula) { "QuickTime EULA answering ENABLED (user-approved)" }
-$proc = Start-Process -FilePath $Installer -ArgumentList $argLine -PassThru
+# The installer must not inherit the watcher's stdout/stderr. If it does and it outlives the watcher,
+# the step's redirection never sees EOF and the step hangs forever (runs 18, 20, 22, 23, 25, 27, 28).
+$instOut = Join-Path $env:TEMP ("inst-" + $Phase + ".out.txt")
+$instErr = Join-Path $env:TEMP ("inst-" + $Phase + ".err.txt")
+$proc = Start-Process -FilePath $Installer -ArgumentList $argLine -PassThru -RedirectStandardOutput $instOut -RedirectStandardError $instErr
 $seen = @{}
 $attempts = @{}
 $elapsed = 0
@@ -234,15 +238,8 @@ if ($ResultFile -ne '') {
   )
   $lines | Out-File $ResultFile -Encoding utf8
 }
-# Bounded cleanup, after the result file is on disk. Stop-Process never walks a process tree,
-# so it cannot block the way taskkill /T did in runs 12 and 13.
-try {
-  foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro','unins000','setup-93','setup-95','setup-93.tmp','setup-95.tmp')) {
-    Get-Process -Name $n -ErrorAction SilentlyContinue | ForEach-Object { "cleanup: stopping $($_.Name) pid $($_.Id)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-  }
-  if (-not $procExited) { "cleanup: stopping installer pid $($proc.Id)"; Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
-} catch { "cleanup error: " + $_.Exception.Message }
-Start-Sleep -Seconds 2
-try { if (Test-Path $LogPath) { "== install.log tail:"; Get-Content $LogPath -Tail 15 } } catch { "log tail unreadable" }
+# The result file is on disk. Cleanup is deliberately left to the ephemeral runner: every run that did
+# process surgery here (18, 20, 22, 23, 25, 27, 28) hung inside it, and the machine is thrown away after
+# the job. Exiting hard also drops the output-pump threads that the installer redirect created.
 "watcher done"
-exit 0
+[System.Environment]::Exit(0)
