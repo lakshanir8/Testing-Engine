@@ -40,14 +40,33 @@ jobs:
           subst X: $vhd
           "X: -> $vhd"
 
-      - name: Install 9.3.0 with the window watcher
+      - name: Install 9.3.0 (watcher detached, step never waits on it)
         shell: pwsh
-        timeout-minutes: 20
+        timeout-minutes: 15
         continue-on-error: true
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
-          pwsh -NoProfile -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 780 -ResultFile "$env:RUNNER_TEMP\res-93.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-93.txt"
-          Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 40
+          $setup = "$env:RUNNER_TEMP\dl\setup-93.exe"
+          $watch = "$env:RUNNER_TEMP\watch-93.txt"
+          $res   = "$env:RUNNER_TEMP\res-93.txt"
+          $inner = 'pwsh -NoProfile -ExecutionPolicy Bypass -File probe\watch-install.ps1 -Installer "' + $setup + '" -LogPath "' + "$env:RUNNER_TEMP\install-93.log" + '" -ShotsDir "' + "$env:RUNNER_TEMP\shots" + '" -Phase p93 -CapSeconds 600 -ResultFile "' + $res + '" -AllowQuickTimeEula'
+          $full = 'cmd.exe /c ' + $inner + ' > "' + $watch + '" 2>&1'
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $full; CurrentDirectory = (Get-Location).Path }
+          "watcher launched detached, launcher pid $($r.ProcessId)"
+          Start-Sleep -Seconds 300
+          "== uninstall keys:"
+          foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
+              $d = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName
+              if ($d -match 'SmartCut') { "   " + $d }
+            }
+          }
+          "== X: root:"
+          Get-ChildItem 'X:\' -ErrorAction SilentlyContinue | ForEach-Object { "   " + $_.Name }
+          Get-Process -Name 'setup-93','setup-93.tmp','QuickTimeInstaller','FirewallExp' -ErrorAction SilentlyContinue | ForEach-Object { "stopping $($_.Name) pid $($_.Id)"; try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 8
+          if (Test-Path $watch) { "== watcher log tail:"; Get-Content $watch -Tail 60 }
+          [System.Environment]::Exit(0)
 
       - name: Inventory the installed tree and the machine
         shell: pwsh
