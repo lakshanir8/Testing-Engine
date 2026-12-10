@@ -108,10 +108,15 @@ jobs:
           while ((Get-Date) -lt $limit -and -not (Test-Path $resFile)) { Start-Sleep -Seconds 6 }
           if (Test-Path $resFile) { "result file written by the watcher" } else { "no result file at the wait ceiling - stopping what is left of the setup" }
           Start-Sleep -Seconds 6
-          foreach ($n in @('setup-93','setup-93.tmp','QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
-          Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'watch-install' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          "wait loop ended at $(Get-Date -Format o)"
+          $killNames = @('setup-93','setup-93.tmp','setup-95','setup-95.tmp','QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')
+          $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $killNames -contains ($_.Name -replace '\.exe$','') -or ($_.Name -eq 'pwsh.exe' -and $_.CommandLine -match 'watch-install') })
+          "processes to stop: " + (($procs | ForEach-Object { $_.Name + ':' + $_.ProcessId }) -join ',')
+          foreach ($p in $procs) { try { Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction Stop | Out-Null } catch { "  terminate failed for $($p.Name): $($_.Exception.Message)" } }
           Start-Sleep -Seconds 4
-          if (Test-Path $watchOut) { Get-Content $watchOut -Tail 150 }
+          if (Test-Path $watchOut) {
+            try { $copy = "$env:RUNNER_TEMP\watch-copy.txt"; Copy-Item $watchOut $copy -Force -ErrorAction Stop; Get-Content $copy -Tail 150 } catch { "could not read the watcher log: $($_.Exception.Message)" }
+          }
           $res = @{}
           if (Test-Path $resFile) { Get-Content $resFile | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
           $installed = ($res['install_ok'] -eq 'true')
@@ -181,10 +186,15 @@ jobs:
           while ((Get-Date) -lt $limit -and -not (Test-Path $resFile)) { Start-Sleep -Seconds 6 }
           if (Test-Path $resFile) { "result file written by the watcher" } else { "no result file at the wait ceiling - stopping what is left of the setup" }
           Start-Sleep -Seconds 6
-          foreach ($n in @('setup-95','setup-95.tmp','QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
-          Get-CimInstance Win32_Process -Filter "Name='pwsh.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'watch-install' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          "wait loop ended at $(Get-Date -Format o)"
+          $killNames = @('setup-93','setup-93.tmp','setup-95','setup-95.tmp','QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')
+          $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $killNames -contains ($_.Name -replace '\.exe$','') -or ($_.Name -eq 'pwsh.exe' -and $_.CommandLine -match 'watch-install') })
+          "processes to stop: " + (($procs | ForEach-Object { $_.Name + ':' + $_.ProcessId }) -join ',')
+          foreach ($p in $procs) { try { Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction Stop | Out-Null } catch { "  terminate failed for $($p.Name): $($_.Exception.Message)" } }
           Start-Sleep -Seconds 4
-          if (Test-Path $watchOut) { Get-Content $watchOut -Tail 150 }
+          if (Test-Path $watchOut) {
+            try { $copy = "$env:RUNNER_TEMP\watch-copy.txt"; Copy-Item $watchOut $copy -Force -ErrorAction Stop; Get-Content $copy -Tail 150 } catch { "could not read the watcher log: $($_.Exception.Message)" }
+          }
           $res = @{}
           if (Test-Path $resFile) { Get-Content $resFile | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
           "update_ok=" + $res['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
