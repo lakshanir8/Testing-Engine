@@ -1,5 +1,7 @@
 name: codec-probe
-# Run 14 (approved: user says proceed until the install is done). Back to the direct watcher call that
+# Run 15 (same approval). Run 14 proved the new watcher design works - it caught a corrupt download,
+# reported it and exited in 24s with artifacts uploaded - so this run adds size+sha256 verification and
+# re-download of both installers before anything is executed. Back to the direct watcher call that
 # completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
 # 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept
@@ -32,10 +34,24 @@ jobs:
         shell: pwsh
         run: |
           $dl = "$env:RUNNER_TEMP\dl"; New-Item -ItemType Directory -Force $dl | Out-Null
-          curl.exe -sSL -o "$dl\setup-93.exe" "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
-          "9.3.0 bytes: " + (Get-Item "$dl\setup-93.exe").Length + " sha256: " + (Get-FileHash "$dl\setup-93.exe" -Algorithm SHA256).Hash.ToLower()
-          curl.exe -sSL -o "$dl\setup-95.exe" "https://idr01.zata.ai/smartproject/SCPRO-Version/SmartCutHDPro-9.5.0-24870.exe"
-          "9.5.0 bytes: " + (Get-Item "$dl\setup-95.exe").Length + " sha256: " + (Get-FileHash "$dl\setup-95.exe" -Algorithm SHA256).Hash.ToLower()
+          $u93 = "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
+          $u95 = "https://idr01.zata.ai/smartproject/SCPRO-Version/SmartCutHDPro-9.5.0-24870.exe"
+          function Get-Verified($url, $path, $wantBytes, $wantSha, $label) {
+            for ($i = 1; $i -le 3; $i++) {
+              if (Test-Path $path) { Remove-Item -Force $path }
+              curl.exe -sSL --retry 3 --retry-delay 5 -o $path $url
+              if (-not (Test-Path $path)) { "$label attempt $i : no file"; continue }
+              $len = (Get-Item $path).Length
+              $h = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+              "$label attempt $i : $len bytes sha256 $h"
+              if (($len -eq $wantBytes) -and ($h -eq $wantSha)) { return $true }
+            }
+            return $false
+          }
+          $ok93 = Get-Verified $u93 "$dl\setup-93.exe" 334676064 "41b6196bef6db4d8b49b411bf081dd512c276b4c1c84ffd260348f7265f06eee" "9.3.0"
+          $ok95 = Get-Verified $u95 "$dl\setup-95.exe" 253515784 "0f3e68489fd1376a7fdcad4103cdff86f39ee17a2af2eaede4b18bfad717cbdb" "9.5.0"
+          "9.3.0 verified: $ok93 ; 9.5.0 verified: $ok95"
+          if ((-not $ok93) -or (-not $ok95)) { throw "installer download failed verification - not running the installer" }
 
       - name: Baseline background snapshot
         shell: pwsh
