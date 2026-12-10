@@ -1,11 +1,12 @@
 name: codec-probe
-# Run 28 (same approval: proceed until the install is done). Run 18 installed the full payload and
+# Run 31 (same approval: proceed until the install is done). Run 18 installed the full payload and
 # QuickTime, then waited 904s on the setup's own firewall-exception prompt (Yes/No); that prompt is now
 # answered Yes (button post only, no key injection). Each phase now polls for the watcher's result
 # detached from the step with Win32_Process.Create, so a stuck window cannot hold the step open; a
 # separate wait step owns the deadline and never touches processes (WMI queries and Stop-Process wedged
 # the runner). Back to the plain blocking watcher call that finished cleanly in run 18, with a 780s cap,
-# continue-on-error and always-on evidence uploads. Back to the direct watcher call that
+# continue-on-error and always-on evidence uploads. The watcher runs fully detached and the step sleeps
+# a fixed 300s, then stops the setup itself and exits hard, so no installer process can hold the step open. Back to the direct watcher call that
 # completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
 # 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept
@@ -85,31 +86,52 @@ jobs:
           $p.Id | Out-File "$rec\recorder.pid"
           "recorder pid: $($p.Id)"
 
-      - name: Install 9.3.0 with window watch + default-answer
+      - name: Install 9.3.0 (watcher detached, step never waits on it)
         id: install93
         shell: pwsh
-        timeout-minutes: 20
+        timeout-minutes: 15
         continue-on-error: true
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\snap" | Out-Null
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
-          pwsh -NoProfile -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 780 -ResultFile "$env:RUNNER_TEMP\res-93.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-93.txt"
-          "watcher exit code: $LASTEXITCODE"
-          Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 150
-          $res = @{}
-          if (Test-Path "$env:RUNNER_TEMP\res-93.txt") { Get-Content "$env:RUNNER_TEMP\res-93.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
-          $installed = ($res['install_ok'] -eq 'true')
-          $info = New-Object System.Collections.ArrayList
-          [void]$info.Add("== install dirs after 9.3.0:")
-          Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { [void]$info.Add($_.FullName) }
-          [void]$info.Add("== uninstall registry entries:")
-          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { $installed = $true; [void]$info.Add("UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName + " | " + (Get-ItemProperty $_.PSPath).InstallLocation) }
-          [void]$info.Add("installed flag: $installed")
-          $info | Out-File "$env:RUNNER_TEMP\snap\after-93-info.txt" -Encoding utf8
-          $info
-          "installed=" + $installed.ToString().ToLower() | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "install_ok=" + $res['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "licence_stop=" + $res['licence_stop'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $setup = "$env:RUNNER_TEMP\dl\setup-93.exe"
+          $watch = "$env:RUNNER_TEMP\watch-93.txt"
+          $res   = "$env:RUNNER_TEMP\res-93.txt"
+          Remove-Item $res -ErrorAction SilentlyContinue
+          $inner = 'pwsh -NoProfile -ExecutionPolicy Bypass -File probe\watch-install.ps1 -Installer "' + $setup + '" -LogPath "' + "$env:RUNNER_TEMP\install-93.log" + '" -ShotsDir "' + "$env:RUNNER_TEMP\shots" + '" -Phase p93 -CapSeconds 600 -ResultFile "' + $res + '" -AllowQuickTimeEula'
+          $full = 'cmd.exe /c ' + $inner + ' > "' + $watch + '" 2>&1'
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $full; CurrentDirectory = (Get-Location).Path }
+          "watcher launched detached, launcher pid $($r.ProcessId)"
+          Start-Sleep -Seconds 300
+          "== uninstall keys:"
+          foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
+              $d = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName
+              if ($d -match 'SmartCut') { "   " + $d }
+            }
+          }
+          "== X: root:"
+          Get-ChildItem 'X:\' -ErrorAction SilentlyContinue | ForEach-Object { "   " + $_.Name }
+          Get-Process -Name 'setup-93','setup-93.tmp','QuickTimeInstaller','FirewallExp' -ErrorAction SilentlyContinue | ForEach-Object { "stopping $($_.Name) pid $($_.Id)"; try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 8
+          if (Test-Path $watch) { "== watcher log tail:"; Get-Content $watch -Tail 60 }
+          $resv = @{}
+          if (Test-Path $res) { Get-Content $res | ForEach-Object { $kv = $_ -split '=',2; $resv[$kv[0]] = $kv[1] } }
+          "watcher result: " + ($resv.GetEnumerator() | ForEach-Object { $_.Key + '=' + $_.Value } | Out-String)
+          $installed = ($resv['install_ok'] -eq 'true')
+          if (-not $installed) {
+            $info = New-Object System.Collections.ArrayList
+            [void]$info.Add("== install dirs after 93:")
+            Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { [void]$info.Add($_.FullName) }
+            [void]$info.Add("== uninstall registry entries:")
+            Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { $installed = $true; [void]$info.Add("UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName) }
+            $info | Out-File "$env:RUNNER_TEMP\snap\after-93-info.txt" -Encoding utf8
+            $info
+          }
+          "installed=0" -f $installed.ToString().ToLower() | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "install_ok=" + $resv['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "licence_stop=" + $resv['licence_stop'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          [System.Environment]::Exit(0)
 
       - name: Snapshot 9.3.0 installed tree
         if: ${{ always() }}
@@ -138,21 +160,53 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-      - name: Update with 9.5.0 (same watch + default-answer)
+      - name: Update with 9.5.0 (watcher detached, step never waits on it)
         id: update95
         if: ${{ steps.install93.outputs.installed == 'true' }}
         shell: pwsh
-        timeout-minutes: 20
+        timeout-minutes: 15
         continue-on-error: true
         run: |
-          pwsh -NoProfile -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 780 -ResultFile "$env:RUNNER_TEMP\res-95.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-95.txt"
-          "watcher exit code: $LASTEXITCODE"
-          Get-Content "$env:RUNNER_TEMP\watch-95.txt" -Tail 150
-          $res = @{}
-          if (Test-Path "$env:RUNNER_TEMP\res-95.txt") { Get-Content "$env:RUNNER_TEMP\res-95.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
-          "update_ok=" + $res['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "update_licence_stop=" + $res['licence_stop'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "update result: " + ($res.GetEnumerator() | ForEach-Object { $_.Key + '=' + $_.Value } | Out-String)
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\snap" | Out-Null
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          $setup = "$env:RUNNER_TEMP\dl\setup-95.exe"
+          $watch = "$env:RUNNER_TEMP\watch-95.txt"
+          $res   = "$env:RUNNER_TEMP\res-95.txt"
+          Remove-Item $res -ErrorAction SilentlyContinue
+          $inner = 'pwsh -NoProfile -ExecutionPolicy Bypass -File probe\watch-install.ps1 -Installer "' + $setup + '" -LogPath "' + "$env:RUNNER_TEMP\install-95.log" + '" -ShotsDir "' + "$env:RUNNER_TEMP\shots" + '" -Phase p95 -CapSeconds 600 -ResultFile "' + $res + '" -AllowQuickTimeEula'
+          $full = 'cmd.exe /c ' + $inner + ' > "' + $watch + '" 2>&1'
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $full; CurrentDirectory = (Get-Location).Path }
+          "watcher launched detached, launcher pid $($r.ProcessId)"
+          Start-Sleep -Seconds 300
+          "== uninstall keys:"
+          foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
+              $d = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName
+              if ($d -match 'SmartCut') { "   " + $d }
+            }
+          }
+          "== X: root:"
+          Get-ChildItem 'X:\' -ErrorAction SilentlyContinue | ForEach-Object { "   " + $_.Name }
+          Get-Process -Name 'setup-95','setup-95.tmp','QuickTimeInstaller','FirewallExp' -ErrorAction SilentlyContinue | ForEach-Object { "stopping $($_.Name) pid $($_.Id)"; try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 8
+          if (Test-Path $watch) { "== watcher log tail:"; Get-Content $watch -Tail 60 }
+          $resv = @{}
+          if (Test-Path $res) { Get-Content $res | ForEach-Object { $kv = $_ -split '=',2; $resv[$kv[0]] = $kv[1] } }
+          "watcher result: " + ($resv.GetEnumerator() | ForEach-Object { $_.Key + '=' + $_.Value } | Out-String)
+          $installed = ($resv['install_ok'] -eq 'true')
+          if (-not $installed) {
+            $info = New-Object System.Collections.ArrayList
+            [void]$info.Add("== install dirs after 95:")
+            Get-Item "C:\Program Files\SmartCut*","C:\Program Files (x86)\SmartCut*","X:\SmartCut*" -ErrorAction SilentlyContinue | ForEach-Object { [void]$info.Add($_.FullName) }
+            [void]$info.Add("== uninstall registry entries:")
+            Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -match 'SmartCut' } | ForEach-Object { $installed = $true; [void]$info.Add("UNINSTALL KEY: " + (Get-ItemProperty $_.PSPath).DisplayName) }
+            $info | Out-File "$env:RUNNER_TEMP\snap\after-95-info.txt" -Encoding utf8
+            $info
+          }
+          "installed=0" -f $installed.ToString().ToLower() | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "install_ok=" + $resv['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "licence_stop=" + $resv['licence_stop'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          [System.Environment]::Exit(0)
 
       - name: Snapshot tree after 9.5.0 update
         if: ${{ always() }}
