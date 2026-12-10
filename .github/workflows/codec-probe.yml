@@ -1,9 +1,10 @@
 name: codec-probe
-# Run 24 (same approval: proceed until the install is done). Run 18 installed the full payload and
+# Run 27 (same approval: proceed until the install is done). Run 18 installed the full payload and
 # QuickTime, then waited 904s on the setup's own firewall-exception prompt (Yes/No); that prompt is now
 # answered Yes (button post only, no key injection). Each phase now polls for the watcher's result
 # detached from the step with Win32_Process.Create, so a stuck window cannot hold the step open; a
-# separate wait step owns the deadline and stops whatever is left. Uploads run even on failure. Back to the direct watcher call that
+# separate wait step owns the deadline and never touches processes (WMI queries and Stop-Process wedged
+# the runner). Uploads run even on failure. Back to the direct watcher call that
 # completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
 # 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept
@@ -106,13 +107,8 @@ jobs:
           $resFile  = "$env:RUNNER_TEMP\res-93.txt"
           $limit = (Get-Date).AddSeconds(1020)
           while ((Get-Date) -lt $limit -and -not (Test-Path $resFile)) { Start-Sleep -Seconds 6 }
-          if (Test-Path $resFile) { "result file written by the watcher" } else { "no result file at the wait ceiling - stopping what is left of the setup" }
-          Start-Sleep -Seconds 6
+          if (Test-Path $resFile) { "result file written by the watcher" } else { "no result file at the wait ceiling - moving on without stopping anything" }
           "wait loop ended at $(Get-Date -Format o)"
-          $killNames = @('setup-93','setup-93.tmp','setup-95','setup-95.tmp','QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')
-          $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $killNames -contains ($_.Name -replace '\.exe$','') -or ($_.Name -eq 'pwsh.exe' -and $_.CommandLine -match 'watch-install') })
-          "processes to stop: " + (($procs | ForEach-Object { $_.Name + ':' + $_.ProcessId }) -join ',')
-          foreach ($p in $procs) { try { Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction Stop | Out-Null } catch { "  terminate failed for $($p.Name): $($_.Exception.Message)" } }
           Start-Sleep -Seconds 4
           if (Test-Path $watchOut) {
             try { $copy = "$env:RUNNER_TEMP\watch-copy.txt"; Copy-Item $watchOut $copy -Force -ErrorAction Stop; Get-Content $copy -Tail 150 } catch { "could not read the watcher log: $($_.Exception.Message)" }
@@ -184,13 +180,8 @@ jobs:
           $resFile  = "$env:RUNNER_TEMP\res-95.txt"
           $limit = (Get-Date).AddSeconds(1020)
           while ((Get-Date) -lt $limit -and -not (Test-Path $resFile)) { Start-Sleep -Seconds 6 }
-          if (Test-Path $resFile) { "result file written by the watcher" } else { "no result file at the wait ceiling - stopping what is left of the setup" }
-          Start-Sleep -Seconds 6
+          if (Test-Path $resFile) { "result file written by the watcher" } else { "no result file at the wait ceiling - moving on without stopping anything" }
           "wait loop ended at $(Get-Date -Format o)"
-          $killNames = @('setup-93','setup-93.tmp','setup-95','setup-95.tmp','QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')
-          $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $killNames -contains ($_.Name -replace '\.exe$','') -or ($_.Name -eq 'pwsh.exe' -and $_.CommandLine -match 'watch-install') })
-          "processes to stop: " + (($procs | ForEach-Object { $_.Name + ':' + $_.ProcessId }) -join ',')
-          foreach ($p in $procs) { try { Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction Stop | Out-Null } catch { "  terminate failed for $($p.Name): $($_.Exception.Message)" } }
           Start-Sleep -Seconds 4
           if (Test-Path $watchOut) {
             try { $copy = "$env:RUNNER_TEMP\watch-copy.txt"; Copy-Item $watchOut $copy -Force -ErrorAction Stop; Get-Content $copy -Tail 150 } catch { "could not read the watcher log: $($_.Exception.Message)" }
