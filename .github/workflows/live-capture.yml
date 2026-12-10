@@ -1,0 +1,114 @@
+name: live-capture
+# One job that installs 9.3.0, photographs the editor with no dongle, inventories the machine, and pushes
+# every result straight into the repository with the API after each step, so a wedged step cannot lose the
+# evidence. Observation only: nothing is answered beyond ordinary installer dialogs by the watcher.
+on:
+  push:
+    branches: ['probe/**']
+    paths: ['.github/workflows/live-capture.yml', 'probe/push-live.ps1']
+permissions:
+  contents: write
+concurrency:
+  group: live-capture-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  capture:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Download 9.3.0 installer (verified)
+        shell: pwsh
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"; New-Item -ItemType Directory -Force $dl | Out-Null
+          $u = "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
+          $p = "$dl\setup-93.exe"
+          for ($i = 1; $i -le 3; $i++) {
+            try { Invoke-WebRequest -Uri $u -OutFile $p -UseBasicParsing -TimeoutSec 900 } catch { Start-Sleep -Seconds 5 }
+            if ((Test-Path $p) -and ((Get-Item $p).Length -eq 334676064)) { break }
+          }
+          $sha = (Get-FileHash $p -Algorithm SHA256).Hash.ToLower()
+          "sha256: $sha"
+          if ($sha -ne "41b6196bef6db4d8b49b411bf081dd512c276b4c1c84ffd260348f7265f06eee") { throw "installer hash mismatch" }
+
+      - name: "Create X: drive"
+        shell: pwsh
+        run: |
+          $vhd = "C:\SmartCutX"; New-Item -ItemType Directory -Force $vhd | Out-Null
+          subst X: $vhd
+          "X: -> $vhd"
+
+      - name: Install 9.3.0 with the watcher running detached
+        shell: pwsh
+        timeout-minutes: 12
+        continue-on-error: true
+        run: |
+          $out = "$env:RUNNER_TEMP\state"; New-Item -ItemType Directory -Force $out | Out-Null
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          $inner = 'pwsh -NoProfile -ExecutionPolicy Bypass -File probe\watch-install.ps1 -Installer "' + "$env:RUNNER_TEMP\dl\setup-93.exe" + '" -LogPath "' + "$env:RUNNER_TEMP\install-93.log" + '" -ShotsDir "' + "$env:RUNNER_TEMP\shots" + '" -Phase p93 -CapSeconds 900 -ResultFile "' + "$env:RUNNER_TEMP\res-93.txt" + '" -AllowQuickTimeEula'
+          $full = 'cmd.exe /c ' + $inner + ' > "' + "$env:RUNNER_TEMP\watch-93.txt" + '" 2>&1'
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $full; CurrentDirectory = (Get-Location).Path }
+          "watcher launched detached, launcher pid $($r.ProcessId)" | Tee-Object -FilePath "$out\install-launch.txt"
+          Start-Sleep -Seconds 300
+          "== uninstall keys:" | Out-File "$out\install-state.txt" -Encoding utf8
+          foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
+              $d = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName
+              if ($d -match 'SmartCut') { "   " + $d } | Out-File "$out\install-state.txt" -Append -Encoding utf8
+            }
+          }
+          "== X: root:" | Out-File "$out\install-state.txt" -Append -Encoding utf8
+          Get-ChildItem 'X:\' -ErrorAction SilentlyContinue | ForEach-Object { "   " + $_.Name } | Out-File "$out\install-state.txt" -Append -Encoding utf8
+          "== editor exe:" | Out-File "$out\install-state.txt" -Append -Encoding utf8
+          Get-ChildItem 'X:\' -Recurse -Filter 'SmartCutHDPro.exe' -ErrorAction SilentlyContinue | ForEach-Object { "   " + $_.FullName } | Out-File "$out\install-state.txt" -Append -Encoding utf8
+          if (Test-Path "$env:RUNNER_TEMP\watch-93.txt") { "== watcher log tail:" | Out-File "$out\install-state.txt" -Append -Encoding utf8; Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 60 | Out-File "$out\install-state.txt" -Append -Encoding utf8 }
+          Get-Content "$out\install-state.txt"
+          [System.Environment]::Exit(0)
+
+      - name: Push the install state into the repository
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: pwsh -NoProfile -File probe\push-live.ps1 -Dir "$env:RUNNER_TEMP\state" -Prefix 'live'
+
+      - name: Inventory the installed tree
+        shell: pwsh
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          pwsh -NoProfile -File probe\security-inventory.ps1 -AppRoot 'X:\SmartCut HD' -OutDir "$env:RUNNER_TEMP\sec"
+
+      - name: Push the inventory into the repository
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: pwsh -NoProfile -File probe\push-live.ps1 -Dir "$env:RUNNER_TEMP\sec" -Prefix 'live'
+
+      - name: Launch the editor and capture what appears
+        shell: pwsh
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          pwsh -NoProfile -File probe\editor-shot.ps1 -OutDir "$env:RUNNER_TEMP\gui" -AtSeconds '8,16,30,50'
+
+      - name: Push the screenshots into the repository
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: pwsh -NoProfile -File probe\push-live.ps1 -Dir "$env:RUNNER_TEMP\gui" -Prefix 'live'
+
+      - name: Also upload them as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-capture
+          path: |
+            ${{ runner.temp }}/gui/**
+            ${{ runner.temp }}/sec/**
+            ${{ runner.temp }}/state/**
+          if-no-files-found: warn
+          retention-days: 2
