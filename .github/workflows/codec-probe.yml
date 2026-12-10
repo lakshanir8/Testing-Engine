@@ -1,10 +1,12 @@
 name: codec-probe
-# Run 11 (same approved scope as run 10, user TG 87592839 + TG 87603860): retry after two automation
-# bugs in run 10 - the watcher would not dismiss QuickTime's "Go Pro" upsell pane (so the Inno run entry
-# never returned) and the video step failed because the runner has no ffmpeg. Install 9.3.0 fully to X:
-# with 1fps screen recording, answer Yes ONLY to the Apple QuickTime 7 License Agreement; any
-# Monarch/SmartCut licence, activation or dongle prompt still stops the run. Then 9.5.0 update over it,
-# wiring diffs, phone-home host scan, video artifact.
+# Run 12 (same approved scope: user TG 87592839 "yes for all" + TG 87603860 "yes for all options with
+# screen records"). Retries runs 10 and 11, which both stalled inside the bundled QuickTime installer on
+# my automation bugs. The watcher now clicks QuickTime's MSI buttons by Win32 BM_CLICK on the child
+# control (UI Automation could not reach them), never clicks progress-page buttons, answers a
+# cancel-confirmation with No, dismisses the "Go Pro" upsell with "No Thanks", and force-exits only
+# QuickTimeInstaller.exe if that upsell stays up 180s. Answers Yes ONLY to the Apple QuickTime 7 License
+# Agreement; any Monarch/SmartCut licence, activation or dongle prompt still stops the run.
+# Then the 9.5.0 update over it, wiring diffs, phone-home host scan, 1fps screen recording artifact.
 # Observe only. Downloads deleted. No commits.
 on:
   push:

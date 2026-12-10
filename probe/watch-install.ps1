@@ -18,6 +18,7 @@ public class WinEnum {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lp);
 }
 '@
@@ -48,24 +49,30 @@ function Get-ChildCtl($hwnd) {
   [void][WinEnum]::EnumChildWindows($hwnd, $cb, [IntPtr]::Zero)
   $list
 }
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-function Invoke-UiButton($hwnd, [string[]]$names) {
-  try {
-    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-    if (-not $root) { return '' }
-    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-    $btns = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
-    foreach ($n in $names) {
-      foreach ($b in $btns) {
-        $bn = ($b.Current.Name -replace '&','').Trim()
-        if ($bn -eq $n -or $bn -eq "$n >" -or $bn -eq "$n...") {
-          $ip = $null
-          if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); return $bn }
-        }
+function Get-ChildCtlFull($hwnd) {
+  $list = New-Object System.Collections.ArrayList
+  $cb = [WinEnum+EnumWindowsProc]{ param($h, $lp)
+    $sb = New-Object System.Text.StringBuilder 512; [void][WinEnum]::GetWindowText($h, $sb, 512)
+    $cb2 = New-Object System.Text.StringBuilder 256; [void][WinEnum]::GetClassName($h, $cb2, 256)
+    [void]$list.Add([pscustomobject]@{ Handle = $h; Class = $cb2.ToString(); Text = $sb.ToString() })
+    return $true }
+  [void][WinEnum]::EnumChildWindows($hwnd, $cb, [IntPtr]::Zero)
+  $list
+}
+# Click a button by its visible text using BM_CLICK on the child control handle (works on MSI dialogs).
+function Click-ChildButton($hwnd, [string[]]$names) {
+  $kids = Get-ChildCtlFull $hwnd
+  foreach ($n in $names) {
+    foreach ($k in $kids) {
+      if ($k.Class -ne 'Button') { continue }
+      $t = ($k.Text -replace '&','').Trim()
+      $t = $t.TrimEnd('>').TrimEnd('.').Trim()
+      if ($t -ieq $n) {
+        [void][WinEnum]::SendMessage($k.Handle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+        return $t
       }
     }
-  } catch { return ('uia-error: ' + $_.Exception.Message) }
+  }
   return ''
 }
 $script:shotN = 0
@@ -91,6 +98,9 @@ $seen = @{}
 $elapsed = 0
 $script:licencePromptSeen = $false
 $script:quickTimeEulaYes = $false
+$script:qtPromoSeen = $false
+$script:qtPromoDismissed = $false
+$script:qtPromoSince = 0
 :watchloop while (-not $proc.HasExited -and $elapsed -lt $CapSeconds) {
   Start-Sleep -Seconds 12; $elapsed += 12
   $tops = Get-TopWindows
@@ -114,7 +124,9 @@ $script:quickTimeEulaYes = $false
         if ($isQtEula) {
           "   -> Apple QuickTime 7 License Agreement - answering YES (explicitly allowed by user; Monarch prompts still stop the run)"
           Take-Shot ($w.Title + '_EULA-ANSWERED-YES')
-          try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 700; [System.Windows.Forms.SendKeys]::SendWait('%y') } catch { "   sendkeys failed: " + $_.Exception.Message }
+          $r = Click-ChildButton $w.Handle @('Yes')
+          if ($r) { "   -> clicked '$r' on the QuickTime EULA" }
+          else { try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 700; [System.Windows.Forms.SendKeys]::SendWait('%y') } catch { "   sendkeys failed: " + $_.Exception.Message } }
           $script:quickTimeEulaYes = $true
           $answered = $true
         } else {
@@ -126,7 +138,7 @@ $script:quickTimeEulaYes = $false
       }
       # A cancel-confirmation means a stray key hit Cancel; keep installing.
       if ((-not $answered) -and $allText -match 'Are you sure you want to cancel') {
-        $r = Invoke-UiButton $w.Handle @('No')
+        $r = Click-ChildButton $w.Handle @('No')
         "   -> cancel-confirmation dialog; clicked '$r' to keep installing"
         $answered = $true
       }
@@ -134,9 +146,21 @@ $script:quickTimeEulaYes = $false
       $isProgress = ($allText -match 'Please wait while|Installing QuickTime|Uninstalling QuickTime|Writing system registry values|Preparing to install')
       if ($isProgress -and (-not $answered)) { "   (progress page - no buttons clicked)" }
       if ((-not $answered) -and (-not $isProgress) -and $AllowQuickTimeEula -and $w.Title -match 'QuickTime' -and $hasBtn) {
-        $r = Invoke-UiButton $w.Handle @('No Thanks','Finish','Install','Next','Continue','OK')
-        if ($r) { "   -> QuickTime installer dialog advanced by clicking '$r'"; $answered = $true }
-        else { "   -> QuickTime dialog: no allowed button found; leaving it alone" }
+        if ($allText -match 'Go Pro|Learn More') {
+          $script:qtPromoSeen = $true; $script:qtPromoSince = $elapsed
+          $r = Click-ChildButton $w.Handle @('No Thanks')
+          if ($r) { "   -> QuickTime upsell pane: clicked '$r'"; $script:qtPromoDismissed = $true }
+          else { "   -> QuickTime upsell pane: 'No Thanks' click did not land; will force-exit QuickTimeInstaller if it stays >180s" }
+          $answered = $true
+        } else {
+          $r = Click-ChildButton $w.Handle @('Finish','Install','Next','Continue','OK')
+          if ($r) { "   -> QuickTime installer page advanced by clicking '$r'" }
+          else {
+            "   -> QuickTime page: no allowed button; sending ENTER (non-progress page)"
+            try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
+          }
+          $answered = $true
+        }
       }
       if ((-not $answered) -and (-not $isProgress) -and $hasBtn -and $w.Class -match '#32770') {
         "   -> dialog with buttons; answering with default (ENTER)"
@@ -144,6 +168,14 @@ $script:quickTimeEulaYes = $false
         $answered = $true
       }
     }
+  }
+  # If QuickTime's upsell pane is still up 180s after we first saw it, force-exit just that installer so
+  # the Inno [Run] entry returns and the setup can finish. Tree kill is not used: only QuickTimeInstaller.exe.
+  if ($script:qtPromoSeen -and (-not $script:qtPromoDismissed) -and $script:qtPromoSince -gt 0 -and (($elapsed - $script:qtPromoSince) -ge 180)) {
+    "== QuickTime upsell pane still up $($elapsed - $script:qtPromoSince)s after first sighting - force-exiting QuickTimeInstaller.exe only"
+    & taskkill /IM QuickTimeInstaller.exe /F 2>&1 | ForEach-Object { "   taskkill: $_" }
+    $script:qtPromoDismissed = $true
+    Start-Sleep -Seconds 5
   }
   if (($elapsed % 60) -eq 0) {
     $script:shotN++
