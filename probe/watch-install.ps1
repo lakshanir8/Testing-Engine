@@ -179,6 +179,15 @@ $hardDeadline = (Get-Date).AddSeconds($CapSeconds + 90)
       $attempts[$key]++
       continue
     }
+    # The SmartCut setup asks to add a firewall exception at the end (Yes/No). That is an ordinary
+    # installer question, so it is answered Yes. Without this the setup waits forever (run 18, 904s).
+    if ($allText -match 'firewall') {
+      $r = Click-ChildButton $w.Handle @('Yes','Allow access','Unblock','Continue','OK')
+      if ($r) { "   -> firewall exception prompt: posted click on '$r'" }
+      else { "   -> firewall prompt: no matching button; sending ENTER"; try { [void][WinEnum]::SetForegroundWindow($w.Handle); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch {} }
+      $attempts[$key]++
+      continue
+    }
     # Only single-button message boxes are answered generically. Multi-page sub-installers
     # (the VC++ redistributable wizard, for one) must run unattended: driving them rolled the
     # whole setup back with exit code 5 in run 17.

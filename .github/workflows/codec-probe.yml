@@ -1,7 +1,7 @@
 name: codec-probe
-# Run 18 (same approval: proceed until the install is done). Run 17 showed that clicking the wrapper's
-# VC++ 2010 redistributable wizard makes the setup roll back (exit 5); generic clicking is now limited to
-# single-button message boxes, and multi-page sub-installers are left to run unattended. Back to the direct watcher call that
+# Run 19 (same approval: proceed until the install is done). Run 18 installed the full payload and
+# QuickTime, then waited 904s on the setup's own firewall-exception prompt (Yes/No); that prompt is now
+# answered Yes. Generic clicking stays limited to single-button message boxes. Back to the direct watcher call that
 # completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
 # 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept
