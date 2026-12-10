@@ -19,9 +19,14 @@ public class WinEnum {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lp);
 }
 '@
-Add-Type -TypeDefinition $sig
+try { Add-Type -TypeDefinition $sig -ErrorAction Stop } catch {
+  "FATAL: could not compile the Win32 helper: " + $_.Exception.Message
+  if ($ResultFile -ne '') { "install_ok=false`nscript_error=true" | Out-File $ResultFile -Encoding utf8 }
+  exit 2
+}
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 New-Item -ItemType Directory -Force $ShotsDir | Out-Null
