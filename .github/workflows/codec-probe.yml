@@ -1,7 +1,7 @@
 name: codec-probe
-# Run 15 (same approval). Run 14 proved the new watcher design works - it caught a corrupt download,
-# reported it and exited in 24s with artifacts uploaded - so this run adds size+sha256 verification and
-# re-download of both installers before anything is executed. Back to the direct watcher call that
+# Run 16 (same approval: proceed until the install is done). Run 15 wedged inside the watcher because
+# SendMessage blocks on a busy window; the watcher now posts BM_CLICK with PostMessage, retries each
+# window up to 4 times, and has a hard wall-clock deadline. Downloads stay size+sha256 verified. Back to the direct watcher call that
 # completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
 # 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept
