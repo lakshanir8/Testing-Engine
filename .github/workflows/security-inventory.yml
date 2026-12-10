@@ -5,7 +5,7 @@ name: security-inventory
 on:
   push:
     branches: ['probe/**']
-    paths: ['.github/workflows/security-inventory.yml', 'probe/security-inventory.ps1']
+    paths: ['.github/workflows/security-inventory.yml', 'probe/security-inventory.ps1', 'probe/watch-install.ps1']
 concurrency:
   group: security-inventory-${{ github.ref }}
   cancel-in-progress: false

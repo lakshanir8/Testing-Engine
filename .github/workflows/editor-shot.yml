@@ -5,7 +5,7 @@ name: editor-shot
 on:
   push:
     branches: ['probe/**']
-    paths: ['.github/workflows/editor-shot.yml', 'probe/editor-shot.ps1']
+    paths: ['.github/workflows/editor-shot.yml', 'probe/editor-shot.ps1', 'probe/watch-install.ps1']
 concurrency:
   group: editor-shot-${{ github.ref }}
   cancel-in-progress: false
