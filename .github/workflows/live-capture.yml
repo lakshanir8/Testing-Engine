@@ -58,7 +58,7 @@ jobs:
           foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
             Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
               $d = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName
-              if ($d -match 'SmartCut') { "   " + $d } | Out-File "$out\install-state.txt" -Append -Encoding utf8
+              if ($d -match 'SmartCut') { $line = "   " + $d; $line | Out-File "$out\install-state.txt" -Append -Encoding utf8 }
             }
           }
           "== X: root:" | Out-File "$out\install-state.txt" -Append -Encoding utf8
@@ -74,6 +74,15 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: pwsh -NoProfile -File probe\push-live.ps1 -Dir "$env:RUNNER_TEMP\state" -Prefix 'live'
+
+      - name: Verify the install actually happened
+        if: always()
+        shell: pwsh
+        run: |
+          $f = "$env:RUNNER_TEMP\state\install-state.txt"
+          if (-not (Test-Path $f)) { throw "no install-state.txt - the install step never wrote it" }
+          Get-Content $f
+          if (-not (Select-String -Path $f -Pattern 'SmartCut' -Quiet)) { throw "no SmartCut uninstall key in the state file - the installer did not complete" }
 
       - name: Inventory the installed tree
         shell: pwsh
