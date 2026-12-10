@@ -40,14 +40,31 @@ jobs:
           subst X: $vhd
           "X: -> $vhd"
 
-      - name: Install 9.3.0 with the window watcher
+      - name: Install 9.3.0 detached (no watcher, no waiting on the setup)
         shell: pwsh
-        timeout-minutes: 20
+        timeout-minutes: 12
         continue-on-error: true
         run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
-          pwsh -NoProfile -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 780 -ResultFile "$env:RUNNER_TEMP\res-93.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-93.txt"
-          Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 40
+          $setup = "$env:RUNNER_TEMP\dl\setup-93.exe"
+          $log = "$env:RUNNER_TEMP\install-93.log"
+          $cmd = 'cmd.exe /c ""' + $setup + '" /VERYSILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /SP- /LOG="' + $log + '""'
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }
+          "launched the setup detached, pid $($r.ProcessId)"
+          Start-Sleep -Seconds 240
+          "== uninstall keys after 4 minutes:"
+          foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
+              $d = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName
+              if ($d -match 'SmartCut') { "   " + $d }
+            }
+          }
+          "== X: root:"
+          Get-ChildItem 'X:\' -ErrorAction SilentlyContinue | ForEach-Object { "   " + $_.Name }
+          "== install log tail:"
+          if (Test-Path $log) { Get-Content $log -Tail 12 }
+          Get-Process -Name 'setup-93','setup-93.tmp' -ErrorAction SilentlyContinue | ForEach-Object { "stopping $($_.Name) pid $($_.Id)"; try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 10
+          "install step finished"
 
       - name: Inventory the installed tree and the machine
         shell: pwsh
