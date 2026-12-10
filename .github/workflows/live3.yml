@@ -1,0 +1,133 @@
+name: route2b-install-capture
+# Route 2, second and final authorised attempt (Main, 16:28 on 2026-12-10). Three changes from the
+# attempt that failed: the watcher and the installer run inside this step's own session (the only
+# combination that has ever clicked these dialogs), the step waits for the watcher's own result file
+# and then stops the watcher and the setup before it exits, and the watcher's time limit (600s) is
+# shorter than the step's wait (700s) so the step can never outlive the installer. The token is passed
+# to the push steps so evidence lands in the repo as it happens.
+on:
+  push:
+    branches: ['probe/**']
+    paths: ['.github/workflows/live3.yml', 'probe/capture-app.ps1', 'probe/watch-install.ps1']
+permissions:
+  contents: write
+concurrency:
+  group: route2b-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Download the 9.3.0 installer (verified)
+        shell: pwsh
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          $u = "https://objectstorage.ap-mumbai-1.oraclecloud.com/p/hpcqaoUfwQ3OrVZY99GdFoyovuNMf2ayoKF8snUkJbffbTk9VlI1CdIDV_nNUf6J/n/bmfyymqq69fp/b/SCPRO-Version/o/SmartCutHDPro-9.3.0_Full_24763.exe"
+          $p = "$dl\setup-93.exe"
+          for ($i = 1; $i -le 3; $i++) {
+            try { Invoke-WebRequest -Uri $u -OutFile $p -UseBasicParsing -TimeoutSec 900 } catch { Start-Sleep -Seconds 5 }
+            if ((Test-Path $p) -and ((Get-Item $p).Length -eq 334676064)) { break }
+          }
+          $h = (Get-FileHash $p -Algorithm SHA256).Hash.ToLower()
+          "9.3.0 size=$((Get-Item $p).Length) sha256=$h"
+          if ($h -ne "41b6196bef6db4d8b49b411bf081dd512c276b4c1c84ffd260348f7265f06eee") { throw "installer hash mismatch" }
+
+      - name: Create the X drive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "C:\SmartCutX" | Out-Null
+          subst X: "C:\SmartCutX"
+          "X: -> C:\SmartCutX"
+
+      - name: Install 9.3.0 with the watcher in this session
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"
+          $shots = "$env:RUNNER_TEMP\shots93"
+          New-Item -ItemType Directory -Force $shots | Out-Null
+          $res = "$env:RUNNER_TEMP\res-93.txt"
+          Remove-Item $res -ErrorAction SilentlyContinue
+          $watch = (Resolve-Path 'probe\watch-install.ps1').Path
+          $inner = 'pwsh -NoProfile -ExecutionPolicy Bypass -File "' + $watch + '" -Installer "' + "$dl\setup-93.exe" + '" -LogPath "' + "$env:RUNNER_TEMP\install-93.log" + '" -ShotsDir "' + $shots + '" -Phase p93 -CapSeconds 600 -ResultFile "' + $res + '" -AllowQuickTimeEula'
+          $full = 'cmd.exe /c ' + $inner + ' > "' + "$env:RUNNER_TEMP\watch-93.txt" + '" 2>&1'
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $full; CurrentDirectory = (Get-Location).Path }
+          "watcher launched in this session, launcher pid $($r.ProcessId)"
+          for ($i = 0; $i -lt 70; $i++) {
+            if (Test-Path $res) { "watcher wrote its result after $($i*10)s"; break }
+            Start-Sleep -Seconds 10
+          }
+          "== stopping the watcher and the setup so nothing outlives this step"
+          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'watch-install' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} }
+          Get-Process -Name 'setup-93','setup-93.tmp','QuickTimeInstaller','FirewallExp' -ErrorAction SilentlyContinue | ForEach-Object { "stopping $($_.Name)"; try { $_.Kill() } catch {} }
+          Start-Sleep -Seconds 5
+          if (Test-Path $res) { Get-Content $res } else { "no result file from the watcher" }
+          if (Test-Path "$env:RUNNER_TEMP\watch-93.txt") { "watcher log tail:"; Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 40 }
+          if (Test-Path "$env:RUNNER_TEMP\install-93.log") { "install log tail:"; Get-Content "$env:RUNNER_TEMP\install-93.log" -Tail 10 }
+
+      - name: Check 9.3.0 by the uninstall key and the file count, then push it
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $state = "$env:RUNNER_TEMP\state93"
+          New-Item -ItemType Directory -Force $state | Out-Null
+          $out = New-Object System.Collections.ArrayList
+          [void]$out.Add("== uninstall entries mentioning SmartCut")
+          foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            Get-ChildItem $k -ErrorAction SilentlyContinue | ForEach-Object {
+              $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+              if ($p.DisplayName -match 'SmartCut') {
+                [void]$out.Add("   name=" + $p.DisplayName + " | version=" + $p.DisplayVersion + " | publisher=" + $p.Publisher)
+              }
+            }
+          }
+          $files = (Get-ChildItem 'X:\SmartCut HD' -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
+          [void]$out.Add("== X:\SmartCut HD file count: $files")
+          [void]$out.Add("== X: root:")
+          Get-ChildItem 'X:\' -ErrorAction SilentlyContinue | ForEach-Object { [void]$out.Add("   " + $_.Name) }
+          $out | Out-File "$state\after-93.txt" -Encoding utf8
+          $out
+          pwsh -NoProfile -File probe\push-live.ps1 -Dir $state -Prefix 'live'
+
+      - name: Open the launcher and capture the screen
+        if: always()
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $app = "$env:RUNNER_TEMP\app"
+          New-Item -ItemType Directory -Force $app | Out-Null
+          $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if ($ff) { "ffmpeg found: " + $ff.Source } else { "ffmpeg not found on this runner" }
+          $rec = $null
+          if ($ff) {
+            $rec = Start-Process -FilePath $ff.Source -ArgumentList @('-y','-f','gdigrab','-framerate','10','-i','desktop','-t','110','-pix_fmt','yuv420p',"$app\screen.mp4") -PassThru -WindowStyle Hidden -RedirectStandardError "$app\ffmpeg-stderr.log"
+            Start-Sleep -Seconds 2
+            "ffmpeg started pid $($rec.Id)"
+          }
+          pwsh -NoProfile -File probe\capture-app.ps1 -OutDir $app -AppRoot 'X:\SmartCut HD'
+          if ($rec) { [void]$rec.WaitForExit(150000); "ffmpeg finished" }
+          if (Test-Path "$app\screen.mp4") { "screen.mp4 bytes: " + (Get-Item "$app\screen.mp4").Length } else { "no screen.mp4 produced" }
+          pwsh -NoProfile -File probe\push-live.ps1 -Dir $app -Prefix 'live'
+
+      - name: Upload the captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: route2b-capture
+          path: |
+            ${{ runner.temp }}/app/**
+            ${{ runner.temp }}/state93/**
+            ${{ runner.temp }}/shots93/**
+          if-no-files-found: warn
+          retention-days: 2
