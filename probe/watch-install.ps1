@@ -238,8 +238,18 @@ if ($ResultFile -ne '') {
   )
   $lines | Out-File $ResultFile -Encoding utf8
 }
-# The result file is on disk. Cleanup is deliberately left to the ephemeral runner: every run that did
-# process surgery here (18, 20, 22, 23, 25, 27, 28) hung inside it, and the machine is thrown away after
-# the job. Exiting hard also drops the output-pump threads that the installer redirect created.
+# The result file is on disk. Kill everything the setup started: a surviving setup process keeps the
+# runner's step open forever (run 18 ended only once the installer was stopped; runs 28 and the two
+# capture runs hung with it left alive). Get-Process by name is a fast API call, not a WMI query.
+try {
+  foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro','FirewallExp','unins000','setup-93','setup-95','setup-93.tmp','setup-95.tmp')) {
+    Get-Process -Name $n -ErrorAction SilentlyContinue | ForEach-Object {
+      "cleanup: stopping $($_.Name) pid $($_.Id)"
+      try { $_.Kill() } catch { "  kill failed: " + $_.Exception.Message }
+    }
+  }
+  if (-not $procExited) { "cleanup: stopping the installer process"; try { $proc.Kill() } catch { "  kill failed: " + $_.Exception.Message } }
+} catch { "cleanup error: " + $_.Exception.Message }
+Start-Sleep -Seconds 3
 "watcher done"
 [System.Environment]::Exit(0)
