@@ -1,9 +1,12 @@
 name: codec-probe
-# Run 13 (approved by the user via Main 07:16): same scope, detached watcher so the step can never hang.
+# Run 14 (approved: user says proceed until the install is done). Back to the direct watcher call that
+# completed cleanly in runs 8/10/11, with the kill path rewritten to Stop-Process (taskkill /T hung runs
+# 12 and 13), the result file written before cleanup, and licence pages clicked Skip > Next > Yes.
 # Authorisation: answer Yes to the Apple QuickTime 7 EULA, No Thanks on its Go Pro promo, and accept
 # ordinary installer questions (Next / Install / Finish / Continue / OK / Yes on a generic confirm).
-# CARVE-OUT that still stops the run untouched and gets reported with a screenshot: any Monarch or
-# SmartCut licence agreement, activation, serial/dongle key, account sign-in or payment prompt.
+# Licence/registration pages are clicked through in his order: Skip, then Next, then Yes.
+# CARVE-OUT that still stops the run untouched and gets reported with a screenshot: a serial number,
+# dongle key, product or licence key entry, account sign-in or login, password, or any payment field.
 # Install 9.3.0 fully to X: with a 1fps screen recording, then the 9.5.0 update, wiring diffs,
 # phone-home host scan, staged artifacts plus the video. Observe only, downloads deleted, no commits.
 on:
@@ -65,22 +68,12 @@ jobs:
       - name: Install 9.3.0 with window watch + default-answer
         id: install93
         shell: pwsh
-        timeout-minutes: 45
+        timeout-minutes: 30
         run: |
-          $wlog = "$env:RUNNER_TEMP\watch-93.txt"
-          $p = Start-Process pwsh -ArgumentList '-NoProfile','-File','probe\watch-install.ps1','-Installer',"$env:RUNNER_TEMP\dl\setup-93.exe",'-LogPath',"$env:RUNNER_TEMP\install-93.log",'-ShotsDir',"$env:RUNNER_TEMP\shots",'-Phase','p93','-CapSeconds','1500','-ResultFile',"$env:RUNNER_TEMP\res-93.txt",'-AllowQuickTimeEula' -PassThru -RedirectStandardOutput $wlog -RedirectStandardError "$env:RUNNER_TEMP\watch-93.err.txt" -WindowStyle Hidden
-          "watcher pid: $($p.Id) (detached; this step polls its result file instead of waiting on the process)"
-          $waited = 0
-          for ($i = 0; $i -lt 190; $i++) {
-            if (Test-Path "$env:RUNNER_TEMP\res-93.txt") { "result file appeared after $waited s"; break }
-            Start-Sleep -Seconds 10; $waited += 10
-          }
-          if (-not (Test-Path "$env:RUNNER_TEMP\res-93.txt")) { "no result file after $waited s - watcher did not finish" }
-          "== stopping leftover installer/app processes so nothing holds this step open"
-          foreach ($n in @('QuickTimeInstaller','setup-93','setup-93.tmp','SmartCutHDPro','SmartCutHDProLauncher','SmartCut','PromoCutPro','unins000')) { & taskkill /IM "$n.exe" /T /F 2>&1 | ForEach-Object { "   $_" } }
-          Start-Sleep -Seconds 3
-          if (Test-Path "$env:RUNNER_TEMP\watch-93.err.txt") { "== watcher stderr:"; Get-Content "$env:RUNNER_TEMP\watch-93.err.txt" -Tail 20 }
-          "== watcher log tail:"; if (Test-Path $wlog) { Get-Content $wlog -Tail 60 }
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-93.exe" -LogPath "$env:RUNNER_TEMP\install-93.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p93 -CapSeconds 900 -ResultFile "$env:RUNNER_TEMP\res-93.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-93.txt"
+          "watcher exit code: $LASTEXITCODE"
+          Get-Content "$env:RUNNER_TEMP\watch-93.txt" -Tail 80
+          foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
           $res = @{}
           if (Test-Path "$env:RUNNER_TEMP\res-93.txt") { Get-Content "$env:RUNNER_TEMP\res-93.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
           $installed = ($res['install_ok'] -eq 'true')
@@ -127,21 +120,12 @@ jobs:
         id: update95
         if: ${{ steps.install93.outputs.installed == 'true' }}
         shell: pwsh
-        timeout-minutes: 45
+        timeout-minutes: 30
         run: |
-          $wlog = "$env:RUNNER_TEMP\watch-95.txt"
-          $p = Start-Process pwsh -ArgumentList '-NoProfile','-File','probe\watch-install.ps1','-Installer',"$env:RUNNER_TEMP\dl\setup-95.exe",'-LogPath',"$env:RUNNER_TEMP\install-95.log",'-ShotsDir',"$env:RUNNER_TEMP\shots",'-Phase','p95','-CapSeconds','1500','-ResultFile',"$env:RUNNER_TEMP\res-95.txt",'-AllowQuickTimeEula' -PassThru -RedirectStandardOutput $wlog -RedirectStandardError "$env:RUNNER_TEMP\watch-95.err.txt" -WindowStyle Hidden
-          "watcher pid: $($p.Id) (detached)"
-          $waited = 0
-          for ($i = 0; $i -lt 190; $i++) {
-            if (Test-Path "$env:RUNNER_TEMP\res-95.txt") { "result file appeared after $waited s"; break }
-            Start-Sleep -Seconds 10; $waited += 10
-          }
-          "== stopping leftover installer/app processes"
-          foreach ($n in @('QuickTimeInstaller','setup-95','setup-95.tmp','SmartCutHDPro','SmartCutHDProLauncher','SmartCut','PromoCutPro','unins000')) { & taskkill /IM "$n.exe" /T /F 2>&1 | ForEach-Object { "   $_" } }
-          Start-Sleep -Seconds 3
-          if (Test-Path "$env:RUNNER_TEMP\watch-95.err.txt") { "== watcher stderr:"; Get-Content "$env:RUNNER_TEMP\watch-95.err.txt" -Tail 20 }
-          "== watcher log tail:"; if (Test-Path $wlog) { Get-Content $wlog -Tail 60 }
+          pwsh -File probe\watch-install.ps1 -Installer "$env:RUNNER_TEMP\dl\setup-95.exe" -LogPath "$env:RUNNER_TEMP\install-95.log" -ShotsDir "$env:RUNNER_TEMP\shots" -Phase p95 -CapSeconds 900 -ResultFile "$env:RUNNER_TEMP\res-95.txt" -AllowQuickTimeEula *> "$env:RUNNER_TEMP\watch-95.txt"
+          "watcher exit code: $LASTEXITCODE"
+          Get-Content "$env:RUNNER_TEMP\watch-95.txt" -Tail 80
+          foreach ($n in @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro')) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
           $res = @{}
           if (Test-Path "$env:RUNNER_TEMP\res-95.txt") { Get-Content "$env:RUNNER_TEMP\res-95.txt" | ForEach-Object { $kv = $_ -split '=',2; $res[$kv[0]] = $kv[1] } }
           "update_ok=" + $res['install_ok'] | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8

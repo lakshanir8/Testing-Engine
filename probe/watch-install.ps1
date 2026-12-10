@@ -119,10 +119,18 @@ $script:qtPromoSince = 0
       $answered = $false
       $isDongleDrv = ($w.Title -match 'Monarch USB Dongle Driver')
       if ($isDongleDrv) { "   (Monarch USB Dongle Driver installer window - its own name contains 'dongle'; not a licence prompt, ignoring keyword match)" }
-      if ((-not $isDongleDrv) -and ($allText -match 'licen[cs]e|activat|serial|dongle|product key|register')) {
+      if ((-not $isDongleDrv) -and ($allText -match 'licen[cs]e|register|activat|serial|dongle|product key')) {
+        # HARD STOP: entering a key or paying is not ours to answer. Everything else is clickable.
+        $isKeyOrPay = ($allText -match 'serial|dongle|product key|licen[cs]e key|activation key|activat|sign[ -]?in|log[ -]?in|password|credit card|card number|cvv|payment|purchase|buy now|subscription')
         $isQtEula = ($AllowQuickTimeEula -and $w.Title -match 'QuickTime' -and $allText -match 'License Agreement' -and $allText -match 'Do you accept all the terms')
+        if ($isKeyOrPay) {
+          "   -> KEY / SIGN-IN / PAYMENT PROMPT - NOT answering; screenshot taken, stopping the install"
+          Take-Shot ($w.Title + '_KEYORPAYPROMPT')
+          $script:licencePromptSeen = $true
+          break watchloop
+        }
         if ($isQtEula) {
-          "   -> Apple QuickTime 7 License Agreement - answering YES (explicitly allowed by user; Monarch prompts still stop the run)"
+          "   -> Apple QuickTime 7 License Agreement - answering YES (explicitly allowed by user)"
           Take-Shot ($w.Title + '_EULA-ANSWERED-YES')
           $r = Click-ChildButton $w.Handle @('Yes')
           if ($r) { "   -> clicked '$r' on the QuickTime EULA" }
@@ -130,10 +138,17 @@ $script:qtPromoSince = 0
           $script:quickTimeEulaYes = $true
           $answered = $true
         } else {
-          "   -> LICENCE/ACTIVATION-LOOKING PROMPT - NOT answering; screenshot taken, stopping the install"
-          Take-Shot ($w.Title + '_LICENCEPROMPT')
-          $script:licencePromptSeen = $true
-          break watchloop
+          # Text licence / registration page: Skip first, then Next, then Yes (user's stated order).
+          "   -> licence/registration page (no key entry) - clicking Skip, then Next, then Yes"
+          Take-Shot ($w.Title + '_LICENCEPAGE')
+          $r = Click-ChildButton $w.Handle @('Skip','Next','Yes','I Agree','Accept','Continue','OK')
+          if ($r) { "   -> clicked '$r'" }
+          else {
+            "   -> no Skip/Next/Yes button; sending ENTER"
+            try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
+          }
+          $script:licencePageClicked = $true
+          $answered = $true
         }
       }
       # A cancel-confirmation means a stray key hit Cancel; keep installing.
@@ -177,8 +192,8 @@ $script:qtPromoSince = 0
   # If QuickTime's upsell pane is still up 180s after we first saw it, force-exit just that installer so
   # the Inno [Run] entry returns and the setup can finish. Tree kill is not used: only QuickTimeInstaller.exe.
   if ($script:qtPromoSeen -and (-not $script:qtPromoDismissed) -and $script:qtPromoSince -gt 0 -and (($elapsed - $script:qtPromoSince) -ge 180)) {
-    "== QuickTime upsell pane still up $($elapsed - $script:qtPromoSince)s after first sighting - force-exiting QuickTimeInstaller.exe only"
-    & taskkill /IM QuickTimeInstaller.exe /F 2>&1 | ForEach-Object { "   taskkill: $_" }
+    "== QuickTime upsell pane still up $($elapsed - $script:qtPromoSince)s after first sighting - force-exiting QuickTimeInstaller only"
+    Get-Process -Name QuickTimeInstaller -ErrorAction SilentlyContinue | ForEach-Object { "   stopping pid $($_.Id)"; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
     $script:qtPromoDismissed = $true
     Start-Sleep -Seconds 5
   }
@@ -192,12 +207,7 @@ $script:qtPromoSince = 0
 }
 if ($script:licencePromptSeen) { "RESULT: stopped at licence/activation prompt" }
 if ($proc.HasExited) { "installer exited after ~$elapsed s, exit code: " + $proc.ExitCode }
-else { "installer still running at $elapsed s cap - killing process tree"; & taskkill /PID $proc.Id /T /F 2>&1 | ForEach-Object { "   taskkill: $_" } }
-# tree kill on every exit path so no child holds this step's stdout open
-if (-not $proc.HasExited) { try { & taskkill /PID $proc.Id /T /F 2>&1 | Out-Null } catch {} }
-Start-Sleep -Seconds 2
-if (Test-Path $LogPath) { "== install.log tail:"; Get-Content $LogPath -Tail 20 }
-
+else { "installer still running at $elapsed s cap" }
 $procExited = $false; $exitCode = ''
 try { $procExited = [bool]$proc.HasExited; if ($procExited) { $exitCode = [string]$proc.ExitCode } } catch {}
 $installOk = ($procExited -and ($exitCode -eq '0') -and (-not $script:licencePromptSeen))
@@ -213,3 +223,17 @@ if ($ResultFile -ne '') {
   )
   $lines | Out-File $ResultFile -Encoding utf8
 }
+# Bounded cleanup. Result file is already written, so the step can finish even if a process resists.
+# Stop-Process is used instead of taskkill: taskkill /T walks the tree and can block on a wedged child.
+try {
+  $names = @('QuickTimeInstaller','SmartCutHDPro','SmartCutHDProLauncher','PromoCutPro','unins000','setup-93','setup-95','setup-93.tmp','setup-95.tmp')
+  foreach ($n in $names) {
+    $ps = Get-Process -Name $n -ErrorAction SilentlyContinue
+    foreach ($pp in $ps) { "cleanup: stopping $($pp.Name) pid $($pp.Id)"; Stop-Process -Id $pp.Id -Force -ErrorAction SilentlyContinue }
+  }
+  if (-not $procExited) { "cleanup: stopping installer pid $($proc.Id)"; Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+} catch { "cleanup error: " + $_.Exception.Message }
+Start-Sleep -Seconds 2
+try { if (Test-Path $LogPath) { "== install.log tail:"; Get-Content $LogPath -Tail 15 } } catch { "log tail unreadable" }
+"watcher done"
+exit 0
