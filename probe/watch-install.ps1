@@ -163,8 +163,13 @@ $script:qtPromoSince = 0
         }
       }
       if ((-not $answered) -and (-not $isProgress) -and $hasBtn -and $w.Class -match '#32770') {
-        "   -> dialog with buttons; answering with default (ENTER)"
-        try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
+        # Generic installer dialog (not a licence/activation prompt - those stopped the run above).
+        $r = Click-ChildButton $w.Handle @('OK','Yes','Continue','Next','Finish','Install')
+        if ($r) { "   -> dialog with buttons; clicked '$r'" }
+        else {
+          "   -> dialog with buttons; sending ENTER (default)"
+          try { [void][WinEnum]::SetForegroundWindow($w.Handle); Start-Sleep -Milliseconds 600; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } catch { "   sendkeys failed: " + $_.Exception.Message }
+        }
         $answered = $true
       }
     }
